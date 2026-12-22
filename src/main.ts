@@ -8,6 +8,7 @@ import { IgnitionChoreographer } from './interaction/IgnitionChoreographer.ts';
 import { PointerFallback } from './interaction/PointerFallback.ts';
 import { MorphSolver } from './particles/MorphSolver.ts';
 import { AdaptiveQuality } from './particles/AdaptiveQuality.ts';
+import { RobotCompanion } from './particles/RobotCompanion.ts';
 import {
   DIGIT_PARTICLE_COUNT,
   HALO_PARTICLE_COUNT,
@@ -53,6 +54,8 @@ async function bootstrap(): Promise<void> {
   await sampler.warmup();
 
   const morphSolver = new MorphSolver(HALO_PARTICLE_COUNT);
+  const robotCompanion = new RobotCompanion();
+  field.addSceneObject(robotCompanion.group);
   const pointerFallback = new PointerFallback(canvas);
   const handTracker = new HandTracker();
   const forceSolver = new ForceFieldSolver();
@@ -247,8 +250,12 @@ async function bootstrap(): Promise<void> {
     if (!isPaused) {
       if (ignition.isRunning()) {
         ignition.update(dt, field, sampler, isReducedMotion);
+        const intention = learner.getProfile().intention2027;
+        const celebrationText = intention
+          ? `WELCOME TO AGI ERA · ${intention}`
+          : 'WELCOME TO AGI ERA';
         hud.updateIntentionBanner(
-          learner.getProfile().intention2027,
+          celebrationText,
           ignition.getPhase() === 'CELEBRATION',
         );
       }
@@ -274,6 +281,16 @@ async function bootstrap(): Promise<void> {
     }
 
     morphSolver.updateOrbitalHalo(field.targets, elapsed, isReducedMotion);
+    robotCompanion.update(
+      dt,
+      elapsed,
+      activeForce,
+      width,
+      height,
+      ignition.isRunning(),
+      isReducedMotion,
+      isPaused,
+    );
     field.update(dt, elapsed);
 
     const isConverging =
@@ -317,6 +334,7 @@ async function bootstrap(): Promise<void> {
     pointerFallback.dispose();
     synth.dispose();
     hud.dispose();
+    robotCompanion.dispose();
     field.dispose();
   });
 

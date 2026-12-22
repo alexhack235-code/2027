@@ -464,7 +464,7 @@ export class HudController {
     }
 
     if (snapshot.isSimulating || ignitionRunning) {
-      this.statusText.textContent = ignitionRunning ? '2027 IGNITION' : 'PREVIEW';
+      this.statusText.textContent = ignitionRunning ? 'WELCOME TO AGI ERA' : 'PREVIEW';
       this.statusDot.classList.add('is-gold');
       this.previewBtn.textContent = 'Return to Live';
     } else {
@@ -496,7 +496,7 @@ export class HudController {
     this.constellationCanvas.element.classList.toggle('is-visible', cameraActive);
 
     if (ignitionRunning) {
-      this.telemetryPill.textContent = '2027 IGNITION';
+      this.telemetryPill.textContent = 'AGI ERA · 2027';
       this.telemetryPill.classList.add('is-converging');
       return;
     }

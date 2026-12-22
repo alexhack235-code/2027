@@ -309,6 +309,10 @@ export class ParticleField {
     this.renderer.render(this.scene, this.camera);
   }
 
+  addSceneObject(obj: THREE.Object3D): void {
+    this.scene.add(obj);
+  }
+
   markBuffersDirty(): void {
     this.positionAttr.needsUpdate = true;
     this.energyAttr.needsUpdate = true;

@@ -68,8 +68,8 @@ export class TextTargetSampler {
   private getOrBuildMonument(): GlyphCacheEntry {
     if (this.monumentCache) return this.monumentCache;
 
-    const w = 900;
-    const h = 300;
+    const w = 1280;
+    const h = 440;
     this.canvas.width = w;
     this.canvas.height = h;
 
@@ -78,10 +78,15 @@ export class TextTargetSampler {
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `700 240px 'Space Grotesk', 'JetBrains Mono', system-ui, sans-serif`;
-    ctx.fillText('2027', w / 2, h / 2 + 8);
 
-    this.monumentCache = this.sampleCanvasToPoints(w, h, DIGIT_PARTICLE_COUNT, 0.24);
+    // Monumental 2027 headline + Welcome To AGI Era subtitle
+    ctx.font = `700 220px 'Space Grotesk', 'JetBrains Mono', system-ui, sans-serif`;
+    ctx.fillText('2027', w / 2, h * 0.36);
+
+    ctx.font = `700 68px 'Space Grotesk', 'JetBrains Mono', system-ui, sans-serif`;
+    ctx.fillText('WELCOME TO AGI ERA', w / 2, h * 0.77);
+
+    this.monumentCache = this.sampleCanvasToPoints(w, h, DIGIT_PARTICLE_COUNT, 0.22);
     return this.monumentCache;
   }
 
@@ -250,8 +255,8 @@ export class TextTargetSampler {
     worldHeight: number,
   ): void {
     const entry = this.getOrBuildMonument();
-    const spanW = Math.min(worldWidth * 0.78, 9.2);
-    const spanH = Math.min(worldHeight * 0.42, spanW * 0.34);
+    const spanW = Math.min(worldWidth * 0.84, 10.2);
+    const spanH = Math.min(worldHeight * 0.56, spanW * 0.36);
 
     this.writeSlot(
       entry,
@@ -260,7 +265,7 @@ export class TextTargetSampler {
       0,
       DIGIT_PARTICLE_COUNT,
       0,
-      0.15,
+      0.1,
       spanW,
       spanH,
       true,

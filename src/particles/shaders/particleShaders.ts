@@ -30,11 +30,11 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
     float dist = max(1.5, -mvPosition.z);
     vDepth = clamp(1.0 - (dist - 4.0) / 14.0, 0.2, 1.0);
 
-    float roleSize = mix(0.85, 1.12, aRole);
-    float energyBoost = 1.0 + aEnergy * 0.45 + uIgnition * 0.25;
-    float basePoint = 26.0 * aScale * roleSize * energyBoost * uPixelRatio;
+    float roleSize = mix(1.05, 1.24, aRole);
+    float energyBoost = 1.0 + aEnergy * 0.55 + uIgnition * 0.28;
+    float basePoint = 34.0 * aScale * roleSize * energyBoost * uPixelRatio;
 
-    gl_PointSize = clamp(basePoint / dist, 1.35, 22.0);
+    gl_PointSize = clamp(basePoint / dist, 1.65, 24.0);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -75,11 +75,11 @@ export const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
     vec3 baseColor = mix(ambientColor, digitColor, vRole * 0.78 + vEnergy * 0.22);
     baseColor = mix(baseColor, champagneGold, clamp(vEnergy * 0.45 + uIgnition * 0.65, 0.0, 0.92));
 
-    // Luminance-safe additive alpha so dense digits stay crisp without white blowout
-    float twinkle = 0.92 + 0.08 * sin(uTime * 1.8 + vPhase);
-    float roleAlpha = mix(0.21, 0.36, vRole);
-    float alpha = intensity * roleAlpha * vDepth * twinkle * (0.88 + vEnergy * 0.35);
+    // Luminance-safe additive alpha so dense digits stay crisp while orbital dust shines
+    float twinkle = 0.90 + 0.10 * sin(uTime * 1.8 + vPhase);
+    float roleAlpha = mix(0.34, 0.52, vRole);
+    float alpha = intensity * roleAlpha * vDepth * twinkle * (0.92 + vEnergy * 0.40);
 
-    gl_FragColor = vec4(baseColor * intensity, clamp(alpha, 0.0, 0.58));
+    gl_FragColor = vec4(baseColor * intensity, clamp(alpha, 0.0, 0.72));
   }
 `;
