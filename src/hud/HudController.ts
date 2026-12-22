@@ -1,0 +1,591 @@
+import './hud.css';
+import { CURATED_TIMEZONES, type CountdownSnapshot } from '../countdown/CountdownEngine.ts';
+import type {
+  AtmosphereTheme,
+  SpatialPersona,
+  UserProfile,
+} from '../personalization/UserProfileStore.ts';
+import type { HandForceState } from '../vision/GestureClassifier.ts';
+import type { HandConstellationCanvas } from '../vision/HandConstellationCanvas.ts';
+
+export interface HudCallbacks {
+  onToggleCamera: () => void;
+  onToggleAudio: () => void;
+  onTogglePause: () => void;
+  onTogglePreview: () => void;
+  onChangeTimeZone: (zone: string) => void;
+  onSaveProfile: (update: {
+    callsign: string;
+    intention2027: string;
+    theme: AtmosphereTheme;
+    personaOverride: SpatialPersona | null;
+  }) => void;
+  onForgetProfile: () => void;
+}
+
+const GESTURE_TELEMETRY_LABELS: Record<HandForceState['gesture'], string> = {
+  NONE: 'AMBIENT SYNC',
+  OPEN_PALM: 'FIELD REPEL',
+  INDEX_TRACE: 'KINETIC TRACE',
+  PINCH_CONVERGE: 'HARMONIC CONVERGE',
+  FIST_CONVERGE: 'HARMONIC CONVERGE',
+  TWO_HAND_SPREAD: 'SPATIAL SCALE',
+};
+
+/**
+ * Aerospace-grade minimal HUD controller using safe DOM APIs and native <dialog>.
+ */
+export class HudController {
+  private readonly root: HTMLElement;
+  private readonly callbacks: HudCallbacks;
+  private readonly shell: HTMLElement;
+  private readonly statusDot: HTMLElement;
+  private readonly statusText: HTMLElement;
+  private readonly profilePillBtn: HTMLButtonElement;
+  private readonly timeReadout: HTMLTimeElement;
+  private readonly tzSelect: HTMLSelectElement;
+  private readonly pauseBtn: HTMLButtonElement;
+  private readonly hideBtn: HTMLButtonElement;
+
+  private readonly cameraBtn: HTMLButtonElement;
+  private readonly telemetryPill: HTMLElement;
+  private readonly audioBtn: HTMLButtonElement;
+  private readonly previewBtn: HTMLButtonElement;
+  private readonly intentionBanner: HTMLElement;
+  private readonly constellationCanvas: HandConstellationCanvas;
+
+  private readonly dialog: HTMLDialogElement;
+  private readonly callsignInput: HTMLInputElement;
+  private readonly intentionInput: HTMLInputElement;
+  private readonly themeSelect: HTMLSelectElement;
+  private readonly personaSelect: HTMLSelectElement;
+  private readonly affinityValues: Record<'repel' | 'converge' | 'trace' | 'twoHand', HTMLElement>;
+  private readonly affinityFills: Record<'repel' | 'converge' | 'trace' | 'twoHand', HTMLElement>;
+
+  private noticeEl: HTMLElement | null = null;
+  private noticeTimer: number | null = null;
+  private hudHidden = false;
+  private lastTimeText = '';
+
+  constructor(
+    root: HTMLElement,
+    constellationCanvas: HandConstellationCanvas,
+    initialZone: string,
+    callbacks: HudCallbacks,
+  ) {
+    this.root = root;
+    this.constellationCanvas = constellationCanvas;
+    this.callbacks = callbacks;
+
+    this.shell = document.createElement('div');
+    this.shell.className = 'hud-shell';
+
+    // --- TOP BAR ---
+    const topBar = document.createElement('header');
+    topBar.className = 'hud-top';
+
+    const topLeft = document.createElement('div');
+    topLeft.className = 'hud-top-left';
+
+    const brandPill = document.createElement('div');
+    brandPill.className = 'hud-pill';
+    this.statusDot = document.createElement('span');
+    this.statusDot.className = 'status-dot is-pulsing';
+    const brandLabel = document.createElement('span');
+    brandLabel.className = 'hud-brand';
+    brandLabel.textContent = 'CHRONOS // 2027';
+    this.statusText = document.createElement('span');
+    this.statusText.className = 'hud-time-readout';
+    this.statusText.textContent = 'LIVE';
+    brandPill.append(this.statusDot, brandLabel, this.statusText);
+
+    this.profilePillBtn = document.createElement('button');
+    this.profilePillBtn.type = 'button';
+    this.profilePillBtn.className = 'hud-pill hud-interactive';
+    this.profilePillBtn.textContent = 'PERSONALIZE';
+
+    const timePill = document.createElement('div');
+    timePill.className = 'hud-pill';
+    this.timeReadout = document.createElement('time');
+    this.timeReadout.className = 'hud-time-readout';
+    this.timeReadout.setAttribute('aria-live', 'off');
+    this.timeReadout.textContent = '--:--:--:--';
+    timePill.appendChild(this.timeReadout);
+
+    topLeft.append(brandPill, this.profilePillBtn, timePill);
+
+    const topRight = document.createElement('div');
+    topRight.className = 'hud-top-right';
+
+    this.tzSelect = document.createElement('select');
+    this.tzSelect.className = 'hud-pill hud-select hud-interactive';
+    this.tzSelect.setAttribute('aria-label', 'Countdown time zone');
+    for (const tz of CURATED_TIMEZONES) {
+      const opt = document.createElement('option');
+      opt.value = tz.id;
+      opt.textContent = tz.label;
+      this.tzSelect.appendChild(opt);
+    }
+    this.selectTimeZoneValue(initialZone);
+
+    this.pauseBtn = document.createElement('button');
+    this.pauseBtn.type = 'button';
+    this.pauseBtn.className = 'hud-pill hud-interactive';
+    this.pauseBtn.textContent = 'Pause';
+
+    this.hideBtn = document.createElement('button');
+    this.hideBtn.type = 'button';
+    this.hideBtn.className = 'hud-pill hud-interactive';
+    this.hideBtn.textContent = 'Hide HUD (H)';
+
+    topRight.append(this.tzSelect, this.pauseBtn, this.hideBtn);
+    topBar.append(topLeft, topRight);
+
+    // --- BOTTOM BAR ---
+    const bottomBar = document.createElement('footer');
+    bottomBar.className = 'hud-bottom';
+
+    const bottomLeft = document.createElement('div');
+    bottomLeft.className = 'hud-bottom-left';
+    bottomLeft.appendChild(this.constellationCanvas.element);
+
+    const dock = document.createElement('div');
+    dock.className = 'hud-dock hud-interactive';
+
+    this.cameraBtn = document.createElement('button');
+    this.cameraBtn.type = 'button';
+    this.cameraBtn.className = 'dock-btn is-primary';
+    this.cameraBtn.title = '100% on-device MediaPipe vision — no video leaves your browser';
+    this.cameraBtn.textContent = 'Enable Hand Tracking';
+
+    this.telemetryPill = document.createElement('div');
+    this.telemetryPill.className = 'dock-telemetry';
+    this.telemetryPill.textContent = 'POINTER MODE';
+
+    this.audioBtn = document.createElement('button');
+    this.audioBtn.type = 'button';
+    this.audioBtn.className = 'dock-btn';
+    this.audioBtn.textContent = 'Sound: Off';
+
+    this.previewBtn = document.createElement('button');
+    this.previewBtn.type = 'button';
+    this.previewBtn.className = 'dock-btn is-gold';
+    this.previewBtn.textContent = 'Preview 2027';
+
+    dock.append(this.cameraBtn, this.telemetryPill, this.audioBtn, this.previewBtn);
+
+    const bottomRight = document.createElement('div');
+    bottomRight.className = 'hud-bottom-right';
+    const hint = document.createElement('div');
+    hint.className = 'hud-hint';
+    hint.textContent = 'Open palm: scatter · Pinch / Hold: converge · H: hide UI';
+    bottomRight.appendChild(hint);
+
+    bottomBar.append(bottomLeft, dock, bottomRight);
+    this.shell.append(topBar, bottomBar);
+
+    this.intentionBanner = document.createElement('div');
+    this.intentionBanner.className = 'hud-intention-banner';
+
+    // --- PROFILE & ADAPTIVE AI DIALOG ---
+    const {
+      dialog,
+      callsignInput,
+      intentionInput,
+      themeSelect,
+      personaSelect,
+      affinityValues,
+      affinityFills,
+    } = this.buildProfileDialog();
+    this.dialog = dialog;
+    this.callsignInput = callsignInput;
+    this.intentionInput = intentionInput;
+    this.themeSelect = themeSelect;
+    this.personaSelect = personaSelect;
+    this.affinityValues = affinityValues;
+    this.affinityFills = affinityFills;
+
+    this.root.append(this.shell, this.intentionBanner, this.dialog);
+    this.bindEvents();
+  }
+
+  private buildProfileDialog() {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'profile-dialog hud-interactive';
+
+    const header = document.createElement('div');
+    header.className = 'profile-header';
+    const title = document.createElement('h2');
+    title.className = 'profile-title';
+    title.textContent = 'Adaptive Spatial Profile';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'profile-btn';
+    closeBtn.textContent = 'Close';
+    closeBtn.addEventListener('click', () => dialog.close());
+    header.append(title, closeBtn);
+
+    const subtitle = document.createElement('p');
+    subtitle.className = 'profile-subtitle';
+    subtitle.textContent =
+      'Stored 100% locally in your browser. Learns your favorite gestures over time to calibrate particle physics when you return.';
+
+    const form = document.createElement('form');
+    form.method = 'dialog';
+
+    // Callsign
+    const f1 = document.createElement('div');
+    f1.className = 'profile-field';
+    const l1 = document.createElement('label');
+    l1.className = 'profile-label';
+    l1.htmlFor = 'chronos-callsign';
+    l1.textContent = 'Callsign / Name (Optional)';
+    const callsignInput = document.createElement('input');
+    callsignInput.id = 'chronos-callsign';
+    callsignInput.className = 'profile-input';
+    callsignInput.maxLength = 24;
+    callsignInput.placeholder = 'e.g. Alex';
+    f1.append(l1, callsignInput);
+
+    // 2027 Intention
+    const f2 = document.createElement('div');
+    f2.className = 'profile-field';
+    const l2 = document.createElement('label');
+    l2.className = 'profile-label';
+    l2.htmlFor = 'chronos-intention';
+    l2.textContent = '2027 Intention / Focus (Shown at Ignition)';
+    const intentionInput = document.createElement('input');
+    intentionInput.id = 'chronos-intention';
+    intentionInput.className = 'profile-input';
+    intentionInput.maxLength = 80;
+    intentionInput.placeholder = 'e.g. Ship bold ideas';
+    f2.append(l2, intentionInput);
+
+    // Theme
+    const f3 = document.createElement('div');
+    f3.className = 'profile-field';
+    const l3 = document.createElement('label');
+    l3.className = 'profile-label';
+    l3.htmlFor = 'chronos-theme';
+    l3.textContent = 'Atmosphere Theme';
+    const themeSelect = document.createElement('select');
+    themeSelect.id = 'chronos-theme';
+    themeSelect.className = 'profile-select';
+    for (const [val, text] of [
+      ['CYAN_OBSIDIAN', 'Cyan Obsidian (Observatory)'],
+      ['CHAMPAGNE_GOLD', 'Champagne Gold (Solar)'],
+      ['DEEP_COBALT', 'Deep Cobalt (Orbit)'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = text;
+      themeSelect.appendChild(opt);
+    }
+    f3.append(l3, themeSelect);
+
+    // Persona Override
+    const f4 = document.createElement('div');
+    f4.className = 'profile-field';
+    const l4 = document.createElement('label');
+    l4.className = 'profile-label';
+    l4.htmlFor = 'chronos-persona';
+    l4.textContent = 'Physics Calibration';
+    const personaSelect = document.createElement('select');
+    personaSelect.id = 'chronos-persona';
+    personaSelect.className = 'profile-select';
+    for (const [val, text] of [
+      ['AUTO', 'Auto (Learned by Mini-AI)'],
+      ['HARMONIC_CRYSTAL', 'Harmonic Crystal (Crisp Lock-In)'],
+      ['FLUID_VORTEX', 'Fluid Vortex (High Swirl)'],
+      ['KINETIC_RIBBON', 'Kinetic Ribbon (Comet Wake)'],
+      ['BALANCED_OBSERVATORY', 'Balanced Observatory'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = text;
+      personaSelect.appendChild(opt);
+    }
+    f4.append(l4, personaSelect);
+
+    // Learned affinity bars
+    const affLabel = document.createElement('div');
+    affLabel.className = 'profile-label';
+    affLabel.style.marginBottom = '6px';
+    affLabel.textContent = 'Learned Gesture Affinity';
+
+    const affGrid = document.createElement('div');
+    affGrid.className = 'affinity-grid';
+
+    const affinityValues = {} as Record<'repel' | 'converge' | 'trace' | 'twoHand', HTMLElement>;
+    const affinityFills = {} as Record<'repel' | 'converge' | 'trace' | 'twoHand', HTMLElement>;
+
+    for (const [key, label] of [
+      ['converge', 'CONVERGE'],
+      ['repel', 'REPEL'],
+      ['trace', 'TRACE'],
+      ['twoHand', 'TWO-HAND'],
+    ] as const) {
+      const item = document.createElement('div');
+      item.className = 'affinity-item';
+      const row = document.createElement('div');
+      row.className = 'affinity-row';
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = label;
+      const valSpan = document.createElement('span');
+      valSpan.textContent = '25%';
+      row.append(nameSpan, valSpan);
+
+      const track = document.createElement('div');
+      track.className = 'affinity-track';
+      const fill = document.createElement('div');
+      fill.className = 'affinity-fill';
+      fill.style.width = '25%';
+      track.appendChild(fill);
+
+      item.append(row, track);
+      affGrid.appendChild(item);
+      affinityValues[key] = valSpan;
+      affinityFills[key] = fill;
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'profile-actions';
+    const forgetBtn = document.createElement('button');
+    forgetBtn.type = 'button';
+    forgetBtn.className = 'profile-btn is-danger';
+    forgetBtn.textContent = 'Forget My Profile';
+    forgetBtn.addEventListener('click', () => {
+      this.callbacks.onForgetProfile();
+      dialog.close();
+      this.showNotice('Local profile erased.', true);
+    });
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'submit';
+    saveBtn.className = 'profile-btn is-primary';
+    saveBtn.textContent = 'Save Calibration';
+    actions.append(forgetBtn, saveBtn);
+
+    form.addEventListener('submit', () => {
+      const overrideVal = personaSelect.value;
+      this.callbacks.onSaveProfile({
+        callsign: callsignInput.value,
+        intention2027: intentionInput.value,
+        theme: themeSelect.value as AtmosphereTheme,
+        personaOverride: overrideVal === 'AUTO' ? null : (overrideVal as SpatialPersona),
+      });
+    });
+
+    form.append(f1, f2, f3, f4, affLabel, affGrid, actions);
+    dialog.append(header, subtitle, form);
+
+    // Light dismiss on backdrop click
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) {
+        dialog.close();
+      }
+    });
+
+    return {
+      dialog,
+      callsignInput,
+      intentionInput,
+      themeSelect,
+      personaSelect,
+      affinityValues,
+      affinityFills,
+    };
+  }
+
+  private bindEvents(): void {
+    this.cameraBtn.addEventListener('click', () => this.callbacks.onToggleCamera());
+    this.audioBtn.addEventListener('click', () => this.callbacks.onToggleAudio());
+    this.pauseBtn.addEventListener('click', () => this.callbacks.onTogglePause());
+    this.previewBtn.addEventListener('click', () => this.callbacks.onTogglePreview());
+    this.hideBtn.addEventListener('click', () => this.toggleHudVisibility());
+
+    this.tzSelect.addEventListener('change', () => {
+      this.callbacks.onChangeTimeZone(this.tzSelect.value);
+    });
+
+    this.profilePillBtn.addEventListener('click', () => {
+      if (!this.dialog.open) {
+        this.dialog.showModal();
+      }
+    });
+
+    window.addEventListener('keydown', this.onKeyDown);
+  }
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    const activeTag = document.activeElement?.tagName;
+    if (
+      this.dialog.open ||
+      activeTag === 'INPUT' ||
+      activeTag === 'TEXTAREA' ||
+      activeTag === 'SELECT'
+    ) {
+      return;
+    }
+
+    if (event.code === 'KeyH') {
+      event.preventDefault();
+      this.toggleHudVisibility();
+    } else if (event.code === 'Space') {
+      event.preventDefault();
+      this.callbacks.onTogglePause();
+    } else if (event.code === 'KeyC') {
+      event.preventDefault();
+      this.callbacks.onToggleCamera();
+    } else if (event.code === 'KeyM') {
+      event.preventDefault();
+      this.callbacks.onToggleAudio();
+    }
+  };
+
+  toggleHudVisibility(): void {
+    this.hudHidden = !this.hudHidden;
+    this.shell.classList.toggle('is-hidden', this.hudHidden);
+    if (this.hudHidden) {
+      this.showNotice('HUD hidden · Press H to restore', true);
+    }
+  }
+
+  selectTimeZoneValue(zone: string): void {
+    const hasExact = CURATED_TIMEZONES.some((t) => t.id === zone);
+    this.tzSelect.value = hasExact ? zone : 'LOCAL';
+  }
+
+  updateCountdown(snapshot: CountdownSnapshot, ignitionRunning: boolean): void {
+    if (snapshot.formattedDigits !== this.lastTimeText) {
+      this.lastTimeText = snapshot.formattedDigits;
+      this.timeReadout.textContent = snapshot.formattedDigits;
+      this.timeReadout.setAttribute('datetime', snapshot.isoDuration);
+    }
+
+    if (snapshot.isSimulating || ignitionRunning) {
+      this.statusText.textContent = ignitionRunning ? '2027 IGNITION' : 'PREVIEW';
+      this.statusDot.classList.add('is-gold');
+      this.previewBtn.textContent = 'Return to Live';
+    } else {
+      this.statusText.textContent = 'LIVE';
+      this.statusDot.classList.remove('is-gold');
+      this.previewBtn.textContent = 'Preview 2027';
+    }
+  }
+
+  updateProfileUI(profile: UserProfile, greetingLine: string): void {
+    this.profilePillBtn.textContent = greetingLine;
+
+    if (!this.dialog.open) {
+      this.callsignInput.value = profile.callsign;
+      this.intentionInput.value = profile.intention2027;
+      this.themeSelect.value = profile.preferredTheme;
+      this.personaSelect.value = profile.manualPersonaOverride ?? 'AUTO';
+    }
+
+    const keys = ['repel', 'converge', 'trace', 'twoHand'] as const;
+    for (const k of keys) {
+      const pct = Math.round(profile.gestureAffinity[k] * 100);
+      this.affinityValues[k].textContent = `${pct}%`;
+      this.affinityFills[k].style.width = `${Math.max(4, pct)}%`;
+    }
+  }
+
+  updateTelemetry(force: HandForceState, cameraActive: boolean, ignitionRunning: boolean): void {
+    this.constellationCanvas.element.classList.toggle('is-visible', cameraActive);
+
+    if (ignitionRunning) {
+      this.telemetryPill.textContent = '2027 IGNITION';
+      this.telemetryPill.classList.add('is-converging');
+      return;
+    }
+
+    if (!force.active) {
+      this.telemetryPill.textContent = cameraActive ? 'AMBIENT SYNC' : 'POINTER MODE';
+      this.telemetryPill.classList.remove('is-converging');
+      return;
+    }
+
+    const label =
+      force.source === 'POINTER' && force.gesture === 'OPEN_PALM'
+        ? 'POINTER WAKE'
+        : GESTURE_TELEMETRY_LABELS[force.gesture];
+    this.telemetryPill.textContent = label;
+
+    const isConverging =
+      force.gesture === 'PINCH_CONVERGE' || force.gesture === 'FIST_CONVERGE';
+    this.telemetryPill.classList.toggle('is-converging', isConverging);
+  }
+
+  updateCameraState(state: 'IDLE' | 'INITIALIZING' | 'ACTIVE' | 'ERROR'): void {
+    if (state === 'INITIALIZING') {
+      this.cameraBtn.textContent = 'Starting Camera...';
+      this.cameraBtn.classList.remove('is-active');
+    } else if (state === 'ACTIVE') {
+      this.cameraBtn.textContent = 'Hand Tracking Active';
+      this.cameraBtn.classList.add('is-active');
+    } else {
+      this.cameraBtn.textContent = 'Enable Hand Tracking';
+      this.cameraBtn.classList.remove('is-active');
+    }
+  }
+
+  updateAudioState(enabled: boolean): void {
+    this.audioBtn.textContent = enabled ? 'Sound: On' : 'Sound: Off';
+  }
+
+  updatePauseState(paused: boolean): void {
+    this.pauseBtn.textContent = paused ? 'Play' : 'Pause';
+  }
+
+  updateIntentionBanner(intention: string, visible: boolean): void {
+    this.intentionBanner.textContent = intention;
+    this.intentionBanner.classList.toggle('is-visible', visible && intention.length > 0);
+  }
+
+  showNotice(message: string, neutral = false): void {
+    if (this.noticeEl) {
+      this.noticeEl.remove();
+      this.noticeEl = null;
+    }
+    if (this.noticeTimer !== null) {
+      window.clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
+
+    const notice = document.createElement('div');
+    notice.className = `hud-notice${neutral ? ' is-neutral' : ''}`;
+    notice.setAttribute('role', 'status');
+
+    const text = document.createElement('span');
+    text.textContent = message;
+
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'hud-notice-close';
+    dismiss.setAttribute('aria-label', 'Dismiss notice');
+    dismiss.textContent = '×';
+    dismiss.addEventListener('click', () => {
+      notice.remove();
+      this.noticeEl = null;
+    });
+
+    notice.append(text, dismiss);
+    this.root.appendChild(notice);
+    this.noticeEl = notice;
+
+    this.noticeTimer = window.setTimeout(() => {
+      notice.remove();
+      this.noticeEl = null;
+      this.noticeTimer = null;
+    }, 4200);
+  }
+
+  dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    if (this.noticeTimer !== null) {
+      window.clearTimeout(this.noticeTimer);
+    }
+  }
+}

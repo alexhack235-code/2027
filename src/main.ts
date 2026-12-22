@@ -1,0 +1,329 @@
+import './styles/tokens.css';
+import './styles/reset.css';
+import { AmbientSynth } from './audio/AmbientSynth.ts';
+import { CountdownEngine } from './countdown/CountdownEngine.ts';
+import { HudController } from './hud/HudController.ts';
+import { ForceFieldSolver } from './interaction/ForceFieldSolver.ts';
+import { IgnitionChoreographer } from './interaction/IgnitionChoreographer.ts';
+import { PointerFallback } from './interaction/PointerFallback.ts';
+import { MorphSolver } from './particles/MorphSolver.ts';
+import { AdaptiveQuality } from './particles/AdaptiveQuality.ts';
+import {
+  DIGIT_PARTICLE_COUNT,
+  HALO_PARTICLE_COUNT,
+  ParticleField,
+} from './particles/ParticleField.ts';
+import { TextTargetSampler } from './particles/TextTargetSampler.ts';
+import { PreferenceLearner } from './personalization/PreferenceLearner.ts';
+import { HandConstellationCanvas } from './vision/HandConstellationCanvas.ts';
+import { HandTracker } from './vision/HandTracker.ts';
+
+function renderWebGLFallback(hudRoot: HTMLElement): void {
+  const notice = document.createElement('div');
+  notice.style.cssText =
+    'position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:#f4f7fb;font-family:var(--font-sans);';
+  notice.textContent = 'CHRONOS // 2027 — WebGL is unavailable in this browser context.';
+  hudRoot.appendChild(notice);
+}
+
+async function bootstrap(): Promise<void> {
+  const canvas = document.getElementById('particle-canvas') as HTMLCanvasElement | null;
+  const hudRoot = document.getElementById('hud-root');
+  if (!canvas || !hudRoot) {
+    throw new Error('[CHRONOS] Missing required mount nodes.');
+  }
+
+  const learner = new PreferenceLearner();
+  const initialProfile = learner.getProfile();
+
+  const countdown = new CountdownEngine(initialProfile.preferredTimeZone ?? undefined);
+  await countdown.init();
+
+  let field: ParticleField;
+  try {
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    field = new ParticleField({ canvas, reducedMotion: prefersReducedMotion });
+  } catch (error) {
+    console.error('[CHRONOS] WebGL initialization failed:', error);
+    renderWebGLFallback(hudRoot);
+    return;
+  }
+
+  const sampler = new TextTargetSampler();
+  await sampler.warmup();
+
+  const morphSolver = new MorphSolver(HALO_PARTICLE_COUNT);
+  const pointerFallback = new PointerFallback(canvas);
+  const handTracker = new HandTracker();
+  const forceSolver = new ForceFieldSolver();
+  const ignition = new IgnitionChoreographer();
+  const synth = new AmbientSynth();
+  const constellation = new HandConstellationCanvas();
+  const adaptiveQuality = new AdaptiveQuality();
+
+  let isPaused = false;
+  let isTabHidden = document.hidden;
+  let rafId = 0;
+  let lastDigits = '';
+  let wasReached = false;
+
+  const applyAdaptivePreset = (): void => {
+    const preset = learner.getAdaptivePreset();
+    field.setAdaptiveStyle({
+      baseStiffness: preset.baseStiffness,
+      curlAmplitude: preset.curlAmplitude,
+      goldTintBias: preset.goldTintBias,
+      themeMode: preset.themeMode,
+    });
+    hud.updateProfileUI(learner.getProfile(), preset.greetingLine);
+  };
+
+  const rebuildTargets = (forceAll = false): void => {
+    const { width, height } = field.getWorldViewportBounds();
+    const snap = countdown.getSnapshot();
+
+    if (snap.isReached || ignition.isRunning()) {
+      sampler.applyYearMonumentTargets(field.targets, field.energies, width, height);
+    } else {
+      sampler.applyCountdownTargets(
+        snap.formattedDigits,
+        forceAll ? '' : lastDigits,
+        field.targets,
+        field.energies,
+        width,
+        height,
+      );
+    }
+
+    if (forceAll) {
+      sampler.applyOrbitalHaloTargets(
+        field.targets,
+        DIGIT_PARTICLE_COUNT,
+        HALO_PARTICLE_COUNT,
+        width,
+        height,
+      );
+      morphSolver.captureHaloBase(field.targets);
+    }
+
+    lastDigits = snap.formattedDigits;
+  };
+
+  const hud = new HudController(
+    hudRoot,
+    constellation,
+    initialProfile.preferredTimeZone ?? 'LOCAL',
+    {
+      onToggleCamera: async () => {
+        if (handTracker.isActive()) {
+          handTracker.disable();
+          hud.updateCameraState('IDLE');
+          return;
+        }
+        hud.updateCameraState('INITIALIZING');
+        try {
+          await handTracker.enable();
+          hud.updateCameraState('ACTIVE');
+          forceSolver.triggerPulse(0.6);
+        } catch {
+          handTracker.disable();
+          hud.updateCameraState('IDLE');
+          hud.showNotice('Camera unavailable or denied — Pointer Mode remains active.');
+        }
+      },
+      onToggleAudio: async () => {
+        if (synth.isEnabled()) {
+          synth.disable();
+          learner.setAudioPreference(false);
+          hud.updateAudioState(false);
+          return;
+        }
+        try {
+          await synth.enable();
+          learner.setAudioPreference(true);
+          hud.updateAudioState(true);
+        } catch {
+          hud.showNotice('Web Audio could not be initialized.');
+        }
+      },
+      onTogglePause: () => {
+        isPaused = !isPaused;
+        field.setPaused(isPaused);
+        handTracker.setPaused(isPaused);
+        hud.updatePauseState(isPaused);
+      },
+      onTogglePreview: () => {
+        if (countdown.isSimulating() || ignition.isRunning()) {
+          countdown.resetToLive();
+          ignition.reset();
+          wasReached = false;
+          field.setIgnition(0);
+          field.setSpringMultiplier(1.0);
+          rebuildTargets(true);
+          hud.updateIntentionBanner('', false);
+        } else {
+          countdown.startSimulation(4);
+        }
+      },
+      onChangeTimeZone: (zone) => {
+        countdown.setTimeZone(zone);
+        learner.setTimeZonePreference(zone);
+        rebuildTargets(true);
+      },
+      onSaveProfile: ({ callsign, intention2027, theme, personaOverride }) => {
+        learner.setCallsign(callsign);
+        learner.setIntention(intention2027);
+        learner.setTheme(theme);
+        learner.setPersonaOverride(personaOverride);
+        applyAdaptivePreset();
+        forceSolver.triggerPulse(0.7);
+      },
+      onForgetProfile: () => {
+        learner.forgetProfile();
+        countdown.setTimeZone('LOCAL');
+        hud.selectTimeZoneValue('LOCAL');
+        applyAdaptivePreset();
+        rebuildTargets(true);
+      },
+    },
+  );
+
+  applyAdaptivePreset();
+  rebuildTargets(true);
+
+  if (learner.hasReturningGreeting()) {
+    window.setTimeout(() => forceSolver.triggerPulse(0.85), 450);
+  }
+
+  const onResize = (): void => {
+    field.resize(window.innerWidth, window.innerHeight);
+    rebuildTargets(true);
+  };
+  window.addEventListener('resize', onResize, { passive: true });
+
+  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let isReducedMotion = reducedMotionQuery.matches;
+  reducedMotionQuery.addEventListener('change', (e) => {
+    isReducedMotion = e.matches;
+    field.setReducedMotion(e.matches);
+  });
+
+  let lastTime = performance.now();
+  const startTime = lastTime;
+
+  const tick = (now: number): void => {
+    if (isTabHidden) {
+      rafId = 0;
+      return;
+    }
+
+    const rawDt = (now - lastTime) / 1000;
+    const dt = Math.min(rawDt, 0.05);
+    const elapsed = (now - startTime) / 1000;
+    lastTime = now;
+
+    const qualityChange = adaptiveQuality.recordFrame(rawDt, isPaused);
+    if (qualityChange) {
+      field.setDrawCount(qualityChange.drawCount);
+      field.setPixelRatioCap(qualityChange.pixelRatioCap);
+    }
+
+    const snap = countdown.getSnapshot();
+    if (snap.isReached && !wasReached) {
+      wasReached = true;
+      ignition.start();
+    } else if (!snap.isReached && snap.formattedDigits !== lastDigits && !ignition.isRunning()) {
+      rebuildTargets(false);
+    }
+
+    const { width, height } = field.getWorldViewportBounds();
+    const handForce = handTracker.sampleForce(width, height, now);
+    const activeForce = handForce ?? pointerFallback.sampleForce(width, height, now);
+
+    if (handTracker.isActive()) {
+      constellation.render(handTracker.getLatestSmoothedLandmarks(), activeForce.gesture);
+    }
+
+    if (!isPaused) {
+      if (ignition.isRunning()) {
+        ignition.update(dt, field, sampler, isReducedMotion);
+        hud.updateIntentionBanner(
+          learner.getProfile().intention2027,
+          ignition.getPhase() === 'CELEBRATION',
+        );
+      }
+
+      forceSolver.apply(
+        field,
+        activeForce,
+        dt,
+        isReducedMotion,
+        ignition.isHoldingParticles(),
+      );
+
+      if (activeForce.source === 'POINTER') {
+        const ptr = pointerFallback.getNormalizedCoords();
+        field.setParallax(ptr.x, ptr.y);
+      } else if (activeForce.active) {
+        field.setParallax(activeForce.primaryPoint.x * 0.15, activeForce.primaryPoint.y * 0.15);
+      }
+
+      if (learner.recordInteraction(activeForce, dt)) {
+        applyAdaptivePreset();
+      }
+    }
+
+    morphSolver.updateOrbitalHalo(field.targets, elapsed, isReducedMotion);
+    field.update(dt, elapsed);
+
+    const isConverging =
+      activeForce.active &&
+      (activeForce.gesture === 'PINCH_CONVERGE' || activeForce.gesture === 'FIST_CONVERGE');
+    synth.update(isConverging ? 1.0 : 0.2, ignition.isRunning() ? 1.0 : 0.0);
+
+    hud.updateCountdown(snap, ignition.isRunning());
+    hud.updateTelemetry(activeForce, handTracker.isActive(), ignition.isRunning());
+
+    rafId = requestAnimationFrame(tick);
+  };
+
+  const onVisibilityChange = (): void => {
+    isTabHidden = document.hidden;
+    if (isTabHidden) {
+      learner.flush();
+      handTracker.setPaused(true);
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    } else {
+      lastTime = performance.now();
+      adaptiveQuality.resetWindow();
+      handTracker.setPaused(isPaused);
+      if (rafId === 0) {
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  window.addEventListener('beforeunload', () => {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId);
+    }
+    learner.flush();
+    handTracker.dispose();
+    pointerFallback.dispose();
+    synth.dispose();
+    hud.dispose();
+    field.dispose();
+  });
+
+  if (!isTabHidden) {
+    rafId = requestAnimationFrame(tick);
+  }
+  console.info('[CHRONOS] Full spatial experience initialized');
+}
+
+void bootstrap();

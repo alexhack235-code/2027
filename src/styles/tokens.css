@@ -1,0 +1,30 @@
+:root {
+  /* Core Spatial Void */
+  --bg-void: #030508;
+  --bg-vignette: radial-gradient(circle at 50% 48%, #0a101d 0%, #030508 72%);
+
+  /* Hairline Glass HUD */
+  --surface-glass: rgba(10, 15, 24, 0.52);
+  --surface-glass-hover: rgba(16, 24, 38, 0.72);
+  --border-hairline: rgba(226, 236, 255, 0.1);
+  --border-hairline-strong: rgba(226, 236, 255, 0.22);
+
+  /* Calibrated Luminance Text */
+  --text-primary: #f4f7fb;
+  --text-muted: rgba(216, 226, 245, 0.56);
+
+  /* Accents */
+  --accent-cyan: #5eead4;
+  --accent-ice: #7dd3fc;
+  --accent-gold: #fcd34d;
+  --accent-gold-soft: #fde68a;
+  --accent-alert: #fb7185;
+
+  /* Typography */
+  --font-sans: 'Space Grotesk', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  /* Radii & Spacing */
+  --radius-pill: 9999px;
+  --radius-panel: 16px;
+}
