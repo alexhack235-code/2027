@@ -174,9 +174,11 @@ export class RobotCompanion {
       force.active &&
       (force.gesture === 'PINCH_CONVERGE' || force.gesture === 'FIST_CONVERGE');
 
-    // Determine companion target hover position
-    let targetX = Math.min(worldWidth * 0.36, 4.1);
-    let targetY = Math.min(worldHeight * 0.26, 1.95) + Math.sin(elapsed * 1.6) * 0.14 * motionScale;
+    const isPortrait = worldWidth / worldHeight < 1.05;
+    // Determine companion target hover position (framed cleanly on both desktop & portrait Android)
+    let targetX = isPortrait ? Math.min(worldWidth * 0.28, 1.35) : Math.min(worldWidth * 0.36, 4.1);
+    let targetY = (isPortrait ? Math.min(worldHeight * 0.33, 3.3) : Math.min(worldHeight * 0.26, 1.95))
+      + Math.sin(elapsed * 1.6) * 0.14 * motionScale;
     let targetZ = 0.55;
 
     if (isIgnition) {
@@ -246,8 +248,9 @@ export class RobotCompanion {
     this.leftEye.scale.set(eyeScaleX, eyeScaleY, 1);
     this.rightEye.scale.set(eyeScaleX, eyeScaleY, 1);
 
-    // Mirror hands & holographic tether when user hand-tracks (or holds pointer)
-    const showPrimaryHand = force.active && (force.source === 'HAND' || isConverging);
+    // Mirror hands & holographic tether when user hand-tracks, uses gyro, or holds pointer
+    const showPrimaryHand =
+      force.active && (force.source === 'HAND' || force.source === 'GYRO' || isConverging);
     this.primaryHandNode.visible = showPrimaryHand;
     this.tetherLine.visible = showPrimaryHand && !isIgnition;
 

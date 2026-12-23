@@ -10,6 +10,7 @@ import type { HandConstellationCanvas } from '../vision/HandConstellationCanvas.
 
 export interface HudCallbacks {
   onToggleCamera: () => void;
+  onToggleGyro: () => void;
   onToggleAudio: () => void;
   onTogglePause: () => void;
   onTogglePreview: () => void;
@@ -32,8 +33,28 @@ const GESTURE_TELEMETRY_LABELS: Record<HandForceState['gesture'], string> = {
   TWO_HAND_SPREAD: 'SPATIAL SCALE',
 };
 
+function setDualLabelButton(
+  button: HTMLButtonElement,
+  desktopText: string,
+  mobileText: string,
+): void {
+  let d = button.querySelector<HTMLSpanElement>('.label-desktop');
+  let m = button.querySelector<HTMLSpanElement>('.label-mobile');
+  if (!d || !m) {
+    button.textContent = '';
+    d = document.createElement('span');
+    d.className = 'label-desktop';
+    m = document.createElement('span');
+    m.className = 'label-mobile';
+    button.append(d, m);
+  }
+  d.textContent = desktopText;
+  m.textContent = mobileText;
+}
+
 /**
  * Aerospace-grade minimal HUD controller using safe DOM APIs and native <dialog>.
+ * Keeps desktop and Android mobile layouts strictly single-line with zero text wrapping.
  */
 export class HudController {
   private readonly root: HTMLElement;
@@ -48,6 +69,7 @@ export class HudController {
   private readonly hideBtn: HTMLButtonElement;
 
   private readonly cameraBtn: HTMLButtonElement;
+  private readonly gyroBtn: HTMLButtonElement;
   private readonly telemetryPill: HTMLElement;
   private readonly audioBtn: HTMLButtonElement;
   private readonly previewBtn: HTMLButtonElement;
@@ -71,6 +93,7 @@ export class HudController {
     root: HTMLElement,
     constellationCanvas: HandConstellationCanvas,
     initialZone: string,
+    gyroSupported: boolean,
     callbacks: HudCallbacks,
   ) {
     this.root = root;
@@ -93,7 +116,14 @@ export class HudController {
     this.statusDot.className = 'status-dot is-pulsing';
     const brandLabel = document.createElement('span');
     brandLabel.className = 'hud-brand';
-    brandLabel.textContent = 'CHRONOS // 2027';
+    const brandDesktop = document.createElement('span');
+    brandDesktop.className = 'label-desktop';
+    brandDesktop.textContent = 'CHRONOS // 2027';
+    const brandMobile = document.createElement('span');
+    brandMobile.className = 'label-mobile';
+    brandMobile.textContent = '2027';
+    brandLabel.append(brandDesktop, brandMobile);
+
     this.statusText = document.createElement('span');
     this.statusText.className = 'hud-time-readout';
     this.statusText.textContent = 'LIVE';
@@ -101,11 +131,11 @@ export class HudController {
 
     this.profilePillBtn = document.createElement('button');
     this.profilePillBtn.type = 'button';
-    this.profilePillBtn.className = 'hud-pill hud-interactive';
+    this.profilePillBtn.className = 'hud-pill hud-profile-pill hud-interactive';
     this.profilePillBtn.textContent = 'PERSONALIZE';
 
     const timePill = document.createElement('div');
-    timePill.className = 'hud-pill';
+    timePill.className = 'hud-pill hud-time-pill';
     this.timeReadout = document.createElement('time');
     this.timeReadout.className = 'hud-time-readout';
     this.timeReadout.setAttribute('aria-live', 'off');
@@ -136,7 +166,7 @@ export class HudController {
     this.hideBtn = document.createElement('button');
     this.hideBtn.type = 'button';
     this.hideBtn.className = 'hud-pill hud-interactive';
-    this.hideBtn.textContent = 'Hide HUD (H)';
+    setDualLabelButton(this.hideBtn, 'Hide HUD (H)', 'Hide');
 
     topRight.append(this.tzSelect, this.pauseBtn, this.hideBtn);
     topBar.append(topLeft, topRight);
@@ -156,7 +186,14 @@ export class HudController {
     this.cameraBtn.type = 'button';
     this.cameraBtn.className = 'dock-btn is-primary';
     this.cameraBtn.title = '100% on-device MediaPipe vision — no video leaves your browser';
-    this.cameraBtn.textContent = 'Enable Hand Tracking';
+    setDualLabelButton(this.cameraBtn, 'Enable Hand Tracking', 'Hand');
+
+    this.gyroBtn = document.createElement('button');
+    this.gyroBtn.type = 'button';
+    this.gyroBtn.className = 'dock-btn';
+    this.gyroBtn.title = 'Control particles and Robot Companion by tilting your device';
+    this.gyroBtn.hidden = !gyroSupported;
+    setDualLabelButton(this.gyroBtn, 'Gyro: Off', 'Gyro');
 
     this.telemetryPill = document.createElement('div');
     this.telemetryPill.className = 'dock-telemetry';
@@ -165,20 +202,20 @@ export class HudController {
     this.audioBtn = document.createElement('button');
     this.audioBtn.type = 'button';
     this.audioBtn.className = 'dock-btn';
-    this.audioBtn.textContent = 'Sound: Off';
+    setDualLabelButton(this.audioBtn, 'Sound: Off', 'Sound');
 
     this.previewBtn = document.createElement('button');
     this.previewBtn.type = 'button';
     this.previewBtn.className = 'dock-btn is-gold';
-    this.previewBtn.textContent = 'Preview 2027';
+    setDualLabelButton(this.previewBtn, 'Preview 2027', '2027');
 
-    dock.append(this.cameraBtn, this.telemetryPill, this.audioBtn, this.previewBtn);
+    dock.append(this.cameraBtn, this.gyroBtn, this.telemetryPill, this.audioBtn, this.previewBtn);
 
     const bottomRight = document.createElement('div');
     bottomRight.className = 'hud-bottom-right';
     const hint = document.createElement('div');
     hint.className = 'hud-hint';
-    hint.textContent = 'Open palm: scatter · Pinch / Hold: converge · H: hide UI';
+    hint.textContent = 'Open palm: scatter · Hold: converge · H: hide';
     bottomRight.appendChild(hint);
 
     bottomBar.append(bottomLeft, dock, bottomRight);
@@ -233,7 +270,6 @@ export class HudController {
     const form = document.createElement('form');
     form.method = 'dialog';
 
-    // Callsign
     const f1 = document.createElement('div');
     f1.className = 'profile-field';
     const l1 = document.createElement('label');
@@ -247,7 +283,6 @@ export class HudController {
     callsignInput.placeholder = 'e.g. Alex';
     f1.append(l1, callsignInput);
 
-    // 2027 Intention
     const f2 = document.createElement('div');
     f2.className = 'profile-field';
     const l2 = document.createElement('label');
@@ -261,7 +296,6 @@ export class HudController {
     intentionInput.placeholder = 'e.g. Ship bold ideas';
     f2.append(l2, intentionInput);
 
-    // Theme
     const f3 = document.createElement('div');
     f3.className = 'profile-field';
     const l3 = document.createElement('label');
@@ -283,7 +317,6 @@ export class HudController {
     }
     f3.append(l3, themeSelect);
 
-    // Persona Override
     const f4 = document.createElement('div');
     f4.className = 'profile-field';
     const l4 = document.createElement('label');
@@ -307,7 +340,6 @@ export class HudController {
     }
     f4.append(l4, personaSelect);
 
-    // Learned affinity bars
     const affLabel = document.createElement('div');
     affLabel.className = 'profile-label';
     affLabel.style.marginBottom = '6px';
@@ -379,7 +411,6 @@ export class HudController {
     form.append(f1, f2, f3, f4, affLabel, affGrid, actions);
     dialog.append(header, subtitle, form);
 
-    // Light dismiss on backdrop click
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog) {
         dialog.close();
@@ -399,6 +430,7 @@ export class HudController {
 
   private bindEvents(): void {
     this.cameraBtn.addEventListener('click', () => this.callbacks.onToggleCamera());
+    this.gyroBtn.addEventListener('click', () => this.callbacks.onToggleGyro());
     this.audioBtn.addEventListener('click', () => this.callbacks.onToggleAudio());
     this.pauseBtn.addEventListener('click', () => this.callbacks.onTogglePause());
     this.previewBtn.addEventListener('click', () => this.callbacks.onTogglePreview());
@@ -437,6 +469,9 @@ export class HudController {
     } else if (event.code === 'KeyC') {
       event.preventDefault();
       this.callbacks.onToggleCamera();
+    } else if (event.code === 'KeyG') {
+      event.preventDefault();
+      this.callbacks.onToggleGyro();
     } else if (event.code === 'KeyM') {
       event.preventDefault();
       this.callbacks.onToggleAudio();
@@ -447,7 +482,7 @@ export class HudController {
     this.hudHidden = !this.hudHidden;
     this.shell.classList.toggle('is-hidden', this.hudHidden);
     if (this.hudHidden) {
-      this.showNotice('HUD hidden · Press H to restore', true);
+      this.showNotice('HUD hidden · Tap or press H', true);
     }
   }
 
@@ -456,7 +491,7 @@ export class HudController {
     this.tzSelect.value = hasExact ? zone : 'LOCAL';
   }
 
-  updateCountdown(snapshot: CountdownSnapshot, ignitionRunning: boolean): void {
+  updateCountdown(snapshot: CountdownSnapshot, ignitionRunning: boolean, gyroActive = false): void {
     if (snapshot.formattedDigits !== this.lastTimeText) {
       this.lastTimeText = snapshot.formattedDigits;
       this.timeReadout.textContent = snapshot.formattedDigits;
@@ -464,18 +499,21 @@ export class HudController {
     }
 
     if (snapshot.isSimulating || ignitionRunning) {
-      this.statusText.textContent = ignitionRunning ? 'WELCOME TO AGI ERA' : 'PREVIEW';
+      this.statusText.textContent = ignitionRunning ? 'AGI ERA' : 'PREVIEW';
       this.statusDot.classList.add('is-gold');
-      this.previewBtn.textContent = 'Return to Live';
+      setDualLabelButton(this.previewBtn, 'Return to Live', 'Live');
     } else {
-      this.statusText.textContent = 'LIVE';
+      this.statusText.textContent = gyroActive ? 'GYRO' : 'LIVE';
       this.statusDot.classList.remove('is-gold');
-      this.previewBtn.textContent = 'Preview 2027';
+      setDualLabelButton(this.previewBtn, 'Preview 2027', '2027');
     }
   }
 
   updateProfileUI(profile: UserProfile, greetingLine: string): void {
-    this.profilePillBtn.textContent = greetingLine;
+    const shortLabel = profile.callsign
+      ? profile.callsign.toUpperCase()
+      : 'AI PROFILE';
+    setDualLabelButton(this.profilePillBtn, greetingLine, shortLabel);
 
     if (!this.dialog.open) {
       this.callsignInput.value = profile.callsign;
@@ -492,7 +530,12 @@ export class HudController {
     }
   }
 
-  updateTelemetry(force: HandForceState, cameraActive: boolean, ignitionRunning: boolean): void {
+  updateTelemetry(
+    force: HandForceState,
+    cameraActive: boolean,
+    gyroActive: boolean,
+    ignitionRunning: boolean,
+  ): void {
     this.constellationCanvas.element.classList.toggle('is-visible', cameraActive);
 
     if (ignitionRunning) {
@@ -502,17 +545,25 @@ export class HudController {
     }
 
     if (!force.active) {
-      this.telemetryPill.textContent = cameraActive ? 'AMBIENT SYNC' : 'POINTER MODE';
+      this.telemetryPill.textContent = cameraActive
+        ? 'AMBIENT SYNC'
+        : gyroActive
+          ? 'GYRO TILT'
+          : 'POINTER MODE';
       this.telemetryPill.classList.remove('is-converging');
       return;
     }
 
     const label =
-      force.source === 'POINTER' && force.gesture === 'OPEN_PALM'
-        ? 'POINTER WAKE'
-        : GESTURE_TELEMETRY_LABELS[force.gesture];
-    this.telemetryPill.textContent = label;
+      force.source === 'GYRO'
+        ? force.gesture === 'INDEX_TRACE'
+          ? 'GYRO SWEEP'
+          : 'GYRO TILT'
+        : force.source === 'POINTER' && force.gesture === 'OPEN_PALM'
+          ? 'POINTER WAKE'
+          : GESTURE_TELEMETRY_LABELS[force.gesture];
 
+    this.telemetryPill.textContent = label;
     const isConverging =
       force.gesture === 'PINCH_CONVERGE' || force.gesture === 'FIST_CONVERGE';
     this.telemetryPill.classList.toggle('is-converging', isConverging);
@@ -520,19 +571,25 @@ export class HudController {
 
   updateCameraState(state: 'IDLE' | 'INITIALIZING' | 'ACTIVE' | 'ERROR'): void {
     if (state === 'INITIALIZING') {
-      this.cameraBtn.textContent = 'Starting Camera...';
+      setDualLabelButton(this.cameraBtn, 'Starting Camera...', 'Cam...');
       this.cameraBtn.classList.remove('is-active');
     } else if (state === 'ACTIVE') {
-      this.cameraBtn.textContent = 'Hand Tracking Active';
+      setDualLabelButton(this.cameraBtn, 'Hand Tracking Active', 'Hand On');
       this.cameraBtn.classList.add('is-active');
     } else {
-      this.cameraBtn.textContent = 'Enable Hand Tracking';
+      setDualLabelButton(this.cameraBtn, 'Enable Hand Tracking', 'Hand');
       this.cameraBtn.classList.remove('is-active');
     }
   }
 
+  updateGyroState(active: boolean): void {
+    setDualLabelButton(this.gyroBtn, active ? 'Gyro: On' : 'Gyro: Off', active ? 'Gyro On' : 'Gyro');
+    this.gyroBtn.classList.toggle('is-active', active);
+  }
+
   updateAudioState(enabled: boolean): void {
-    this.audioBtn.textContent = enabled ? 'Sound: On' : 'Sound: Off';
+    setDualLabelButton(this.audioBtn, enabled ? 'Sound: On' : 'Sound: Off', enabled ? 'Sound On' : 'Sound');
+    this.audioBtn.classList.toggle('is-active', enabled);
   }
 
   updatePauseState(paused: boolean): void {

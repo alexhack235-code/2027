@@ -255,8 +255,9 @@ export class TextTargetSampler {
     worldHeight: number,
   ): void {
     const entry = this.getOrBuildMonument();
-    const spanW = Math.min(worldWidth * 0.84, 10.2);
-    const spanH = Math.min(worldHeight * 0.56, spanW * 0.36);
+    const isPortrait = worldWidth / worldHeight < 1.05;
+    const spanW = isPortrait ? worldWidth * 0.9 : Math.min(worldWidth * 0.84, 10.2);
+    const spanH = isPortrait ? spanW * 0.42 : Math.min(worldHeight * 0.56, spanW * 0.36);
 
     this.writeSlot(
       entry,

@@ -10,7 +10,7 @@ export type GestureKind =
 
 export interface HandForceState {
   active: boolean;
-  source: 'HAND' | 'POINTER';
+  source: 'HAND' | 'POINTER' | 'GYRO';
   handsCount: number;
   gesture: GestureKind;
   /** Primary focal point in world coordinates */

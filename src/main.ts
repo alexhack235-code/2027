@@ -4,6 +4,7 @@ import { AmbientSynth } from './audio/AmbientSynth.ts';
 import { CountdownEngine } from './countdown/CountdownEngine.ts';
 import { HudController } from './hud/HudController.ts';
 import { ForceFieldSolver } from './interaction/ForceFieldSolver.ts';
+import { GyroController } from './interaction/GyroController.ts';
 import { IgnitionChoreographer } from './interaction/IgnitionChoreographer.ts';
 import { PointerFallback } from './interaction/PointerFallback.ts';
 import { MorphSolver } from './particles/MorphSolver.ts';
@@ -57,6 +58,7 @@ async function bootstrap(): Promise<void> {
   const robotCompanion = new RobotCompanion();
   field.addSceneObject(robotCompanion.group);
   const pointerFallback = new PointerFallback(canvas);
+  const gyroController = new GyroController();
   const handTracker = new HandTracker();
   const forceSolver = new ForceFieldSolver();
   const ignition = new IgnitionChoreographer();
@@ -116,6 +118,7 @@ async function bootstrap(): Promise<void> {
     hudRoot,
     constellation,
     initialProfile.preferredTimeZone ?? 'LOCAL',
+    GyroController.isSupported(),
     {
       onToggleCamera: async () => {
         if (handTracker.isActive()) {
@@ -131,7 +134,27 @@ async function bootstrap(): Promise<void> {
         } catch {
           handTracker.disable();
           hud.updateCameraState('IDLE');
-          hud.showNotice('Camera unavailable or denied — Pointer Mode remains active.');
+          hud.showNotice('Camera unavailable — Gyro / Touch Mode active.');
+        }
+      },
+      onToggleGyro: async () => {
+        if (!GyroController.isSupported()) {
+          hud.showNotice('Gyroscope unavailable on this device.');
+          return;
+        }
+        if (gyroController.isActive()) {
+          gyroController.disable();
+          hud.updateGyroState(false);
+          return;
+        }
+        try {
+          await gyroController.enable();
+          hud.updateGyroState(true);
+          forceSolver.triggerPulse(0.5);
+        } catch {
+          gyroController.disable();
+          hud.updateGyroState(false);
+          hud.showNotice('Motion sensor permission denied — Touch Mode active.');
         }
       },
       onToggleAudio: async () => {
@@ -194,6 +217,18 @@ async function bootstrap(): Promise<void> {
   applyAdaptivePreset();
   rebuildTargets(true);
 
+  // Auto-enable gyroscope on Android/mobile devices where no permission prompt is required
+  if (
+    GyroController.isLikelyMobile() &&
+    GyroController.isSupported() &&
+    !GyroController.requiresExplicitPermission()
+  ) {
+    void gyroController
+      .enable()
+      .then(() => hud.updateGyroState(true))
+      .catch(() => hud.updateGyroState(false));
+  }
+
   if (learner.hasReturningGreeting()) {
     window.setTimeout(() => forceSolver.triggerPulse(0.85), 450);
   }
@@ -241,7 +276,11 @@ async function bootstrap(): Promise<void> {
 
     const { width, height } = field.getWorldViewportBounds();
     const handForce = handTracker.sampleForce(width, height, now);
-    const activeForce = handForce ?? pointerFallback.sampleForce(width, height, now);
+    const pointerForce = pointerFallback.sampleForce(width, height, now);
+    const gyroForce = gyroController.sampleForce(width, height);
+    const activeForce =
+      handForce ??
+      (pointerForce.active ? pointerForce : gyroForce ?? pointerForce);
 
     if (handTracker.isActive()) {
       constellation.render(handTracker.getLatestSmoothedLandmarks(), activeForce.gesture);
@@ -268,7 +307,13 @@ async function bootstrap(): Promise<void> {
         ignition.isHoldingParticles(),
       );
 
-      if (activeForce.source === 'POINTER') {
+      if (activeForce.source === 'GYRO' || (gyroController.isActive() && gyroController.hasLiveReading() && !handForce)) {
+        const tilt = gyroController.getNormalizedTilt();
+        field.setParallax(tilt.x * 0.9, tilt.y * 0.9);
+        if (activeForce.gesture !== 'TWO_HAND_SPREAD') {
+          field.setSceneTilt(-tilt.y * 0.14, tilt.x * 0.16);
+        }
+      } else if (activeForce.source === 'POINTER') {
         const ptr = pointerFallback.getNormalizedCoords();
         field.setParallax(ptr.x, ptr.y);
       } else if (activeForce.active) {
@@ -298,8 +343,13 @@ async function bootstrap(): Promise<void> {
       (activeForce.gesture === 'PINCH_CONVERGE' || activeForce.gesture === 'FIST_CONVERGE');
     synth.update(isConverging ? 1.0 : 0.2, ignition.isRunning() ? 1.0 : 0.0);
 
-    hud.updateCountdown(snap, ignition.isRunning());
-    hud.updateTelemetry(activeForce, handTracker.isActive(), ignition.isRunning());
+    hud.updateCountdown(snap, ignition.isRunning(), gyroController.isActive());
+    hud.updateTelemetry(
+      activeForce,
+      handTracker.isActive(),
+      gyroController.isActive(),
+      ignition.isRunning(),
+    );
 
     rafId = requestAnimationFrame(tick);
   };
@@ -331,6 +381,7 @@ async function bootstrap(): Promise<void> {
     }
     learner.flush();
     handTracker.dispose();
+    gyroController.dispose();
     pointerFallback.dispose();
     synth.dispose();
     hud.dispose();
