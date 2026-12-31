@@ -16,6 +16,7 @@ interface GlyphCacheEntry {
 export class TextTargetSampler {
   private readonly glyphCache = new Map<string, GlyphCacheEntry>();
   private monumentCache: GlyphCacheEntry | null = null;
+  private finalSecondCache = new Map<number, GlyphCacheEntry>();
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
 
@@ -246,7 +247,54 @@ export class TextTargetSampler {
   }
 
   /**
-   * Populates targets with the monumental "2027" particle sculpture for Ignition mode.
+   * Builds monumental center-stage single/double digit clouds for final 10 seconds (10 -> 01).
+   */
+  applyFinalSecondsTargets(
+    secondsLeft: number,
+    targets: Float32Array,
+    energies: Float32Array,
+    worldWidth: number,
+    worldHeight: number,
+  ): void {
+    const clamped = Math.max(1, Math.min(10, Math.floor(secondsLeft)));
+    let entry = this.finalSecondCache.get(clamped);
+    if (!entry) {
+      const label = String(clamped).padStart(2, '0');
+      const w = 520;
+      const h = 340;
+      this.canvas.width = w;
+      this.canvas.height = h;
+      const ctx = this.ctx;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 280px 'JetBrains Mono', 'Space Grotesk', monospace`;
+      ctx.fillText(label, w / 2, h / 2 + 8);
+      entry = this.sampleCanvasToPoints(w, h, DIGIT_PARTICLE_COUNT, 0.22);
+      this.finalSecondCache.set(clamped, entry);
+    }
+
+    const isPortrait = worldWidth / worldHeight < 1.05;
+    const spanW = isPortrait ? worldWidth * 0.72 : Math.min(worldWidth * 0.44, 5.4);
+    const spanH = spanW * 0.68;
+
+    this.writeSlot(
+      entry,
+      targets,
+      energies,
+      0,
+      DIGIT_PARTICLE_COUNT,
+      0,
+      0.1,
+      spanW,
+      spanH,
+      true,
+    );
+  }
+
+  /**
+   * Populates targets with the monumental "2027" + "WELCOME TO AGI ERA" sculpture.
    */
   applyYearMonumentTargets(
     targets: Float32Array,

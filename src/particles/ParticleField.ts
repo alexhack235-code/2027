@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { sampleCurlNoise, type Vec3Mutable } from './curlNoise.ts';
 import { PARTICLE_FRAGMENT_SHADER, PARTICLE_VERTEX_SHADER } from './shaders/particleShaders.ts';
 
@@ -23,6 +26,9 @@ export class ParticleField {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly composer: EffectComposer | null = null;
+  private readonly bloomPass: UnrealBloomPass | null = null;
+  private bloomEnabled = true;
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.ShaderMaterial;
   private readonly points: THREE.Points;
@@ -66,10 +72,30 @@ export class ParticleField {
     this.renderer.setClearColor(0x030508, 1);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 100);
     this.camera.position.set(0, 0, 10.5);
+
+    try {
+      const composer = new EffectComposer(this.renderer);
+      const renderPass = new RenderPass(this.scene, this.camera);
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        0.5,
+        0.42,
+        0.24,
+      );
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      this.composer = composer;
+      this.bloomPass = bloomPass;
+    } catch {
+      // Fallback gracefully to direct renderer if post-processing FBO fails
+      this.bloomEnabled = false;
+    }
 
     this.positions = new Float32Array(this.count * 3);
     this.velocities = new Float32Array(this.count * 3);
@@ -106,7 +132,9 @@ export class ParticleField {
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
         uConvergence: { value: this.convergence },
         uIgnition: { value: 0 },
+        uEscalation: { value: 0 },
         uScaleZoom: { value: 1.0 },
+        uPointScale: { value: this.computePointScale(window.innerWidth) },
         uGoldTintBias: { value: 0.25 },
         uThemeMode: { value: 0.0 },
       },
@@ -184,6 +212,18 @@ export class ParticleField {
     this.material.uniforms.uIgnition.value = this.ignition;
   }
 
+  setEscalation(value: number): void {
+    const clamped = Math.max(0, Math.min(1, value));
+    this.material.uniforms.uEscalation.value = clamped;
+    if (this.bloomPass) {
+      this.bloomPass.strength = 0.48 + clamped * 0.24 + this.ignition * 0.26;
+    }
+  }
+
+  setBloomEnabled(enabled: boolean): void {
+    this.bloomEnabled = enabled && this.composer !== null;
+  }
+
   setSpringMultiplier(mult: number): void {
     this.springMultiplier = Math.max(0.02, Math.min(2.5, mult));
   }
@@ -220,7 +260,12 @@ export class ParticleField {
   setPixelRatioCap(cap: number): void {
     const pr = Math.min(window.devicePixelRatio || 1, cap);
     this.renderer.setPixelRatio(pr);
+    this.composer?.setPixelRatio(pr);
     this.material.uniforms.uPixelRatio.value = pr;
+  }
+
+  private computePointScale(width: number): number {
+    return Math.min(1.0, Math.max(0.56, width / 860));
   }
 
   resize(width: number, height: number): void {
@@ -228,8 +273,14 @@ export class ParticleField {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
+    this.composer?.setSize(width, height);
+    this.bloomPass?.resolution.set(width, height);
+    if (this.bloomPass) {
+      this.bloomPass.strength = width < 768 ? 0.34 : 0.48;
+    }
     const pr = this.renderer.getPixelRatio();
     this.material.uniforms.uPixelRatio.value = pr;
+    this.material.uniforms.uPointScale.value = this.computePointScale(width);
   }
 
   update(dt: number, elapsed: number): void {
@@ -270,7 +321,7 @@ export class ParticleField {
 
         if (curlPower > 0.02) {
           sampleCurlNoise(px * 0.35, py * 0.35, pz * 0.35, elapsed * 0.45, curl);
-          const roleDamp = i < this.digitCount ? 0.45 : 1.0;
+          const roleDamp = i < this.digitCount ? 0.24 : 1.0;
           ax += curl.x * curlPower * roleDamp;
           ay += curl.y * curlPower * roleDamp;
           az += curl.z * curlPower * roleDamp;
@@ -306,7 +357,11 @@ export class ParticleField {
     this.points.rotation.x += (this.targetTiltX - this.points.rotation.x) * camLerp;
     this.points.rotation.y += (this.targetTiltY - this.points.rotation.y) * camLerp;
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.bloomEnabled && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   addSceneObject(obj: THREE.Object3D): void {
@@ -321,6 +376,7 @@ export class ParticleField {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.composer?.dispose();
     this.geometry.dispose();
     this.material.dispose();
     this.renderer.dispose();

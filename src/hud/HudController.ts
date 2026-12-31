@@ -64,7 +64,10 @@ export class HudController {
   private readonly statusText: HTMLElement;
   private readonly profilePillBtn: HTMLButtonElement;
   private readonly timeReadout: HTMLTimeElement;
-  private readonly tzSelect: HTMLSelectElement;
+  private readonly tzBtn: HTMLButtonElement;
+  private readonly tzBtnLabel: HTMLSpanElement;
+  private readonly tzMenu: HTMLDivElement;
+  private readonly tzOptionBtns = new Map<string, HTMLButtonElement>();
   private readonly pauseBtn: HTMLButtonElement;
   private readonly hideBtn: HTMLButtonElement;
 
@@ -147,15 +150,52 @@ export class HudController {
     const topRight = document.createElement('div');
     topRight.className = 'hud-top-right';
 
-    this.tzSelect = document.createElement('select');
-    this.tzSelect.className = 'hud-pill hud-select hud-interactive';
-    this.tzSelect.setAttribute('aria-label', 'Countdown time zone');
+    const tzWrap = document.createElement('div');
+    tzWrap.className = 'hud-tz-wrap';
+
+    this.tzBtn = document.createElement('button');
+    this.tzBtn.type = 'button';
+    this.tzBtn.className = 'hud-pill hud-tz-btn hud-interactive';
+    this.tzBtn.setAttribute('aria-label', 'Countdown time zone');
+    this.tzBtn.setAttribute('aria-haspopup', 'listbox');
+    this.tzBtn.setAttribute('aria-expanded', 'false');
+
+    this.tzBtnLabel = document.createElement('span');
+    this.tzBtnLabel.textContent = 'Local Time';
+
+    const chevronSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chevronSvg.setAttribute('class', 'hud-tz-chevron');
+    chevronSvg.setAttribute('viewBox', '0 0 10 6');
+    chevronSvg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M1 1l4 4 4-4');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.5');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    chevronSvg.appendChild(path);
+    this.tzBtn.append(this.tzBtnLabel, chevronSvg);
+
+    this.tzMenu = document.createElement('div');
+    this.tzMenu.className = 'hud-tz-menu hud-interactive';
+    this.tzMenu.setAttribute('role', 'listbox');
     for (const tz of CURATED_TIMEZONES) {
-      const opt = document.createElement('option');
-      opt.value = tz.id;
-      opt.textContent = tz.label;
-      this.tzSelect.appendChild(opt);
+      const optBtn = document.createElement('button');
+      optBtn.type = 'button';
+      optBtn.className = 'hud-tz-option';
+      optBtn.setAttribute('role', 'option');
+      optBtn.textContent = tz.label;
+      optBtn.addEventListener('click', () => {
+        this.selectTimeZoneValue(tz.id);
+        this.closeTzMenu();
+        this.callbacks.onChangeTimeZone(tz.id);
+      });
+      this.tzOptionBtns.set(tz.id, optBtn);
+      this.tzMenu.appendChild(optBtn);
     }
+
+    tzWrap.append(this.tzBtn, this.tzMenu);
     this.selectTimeZoneValue(initialZone);
 
     this.pauseBtn = document.createElement('button');
@@ -168,7 +208,7 @@ export class HudController {
     this.hideBtn.className = 'hud-pill hud-interactive';
     setDualLabelButton(this.hideBtn, 'Hide HUD (H)', 'Hide');
 
-    topRight.append(this.tzSelect, this.pauseBtn, this.hideBtn);
+    topRight.append(tzWrap, this.pauseBtn, this.hideBtn);
     topBar.append(topLeft, topRight);
 
     // --- BOTTOM BAR ---
@@ -436,9 +476,13 @@ export class HudController {
     this.previewBtn.addEventListener('click', () => this.callbacks.onTogglePreview());
     this.hideBtn.addEventListener('click', () => this.toggleHudVisibility());
 
-    this.tzSelect.addEventListener('change', () => {
-      this.callbacks.onChangeTimeZone(this.tzSelect.value);
+    this.tzBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = this.tzMenu.classList.toggle('is-open');
+      this.tzBtn.setAttribute('aria-expanded', String(open));
     });
+
+    document.addEventListener('click', this.onDocClick);
 
     this.profilePillBtn.addEventListener('click', () => {
       if (!this.dialog.open) {
@@ -449,7 +493,24 @@ export class HudController {
     window.addEventListener('keydown', this.onKeyDown);
   }
 
+  private onDocClick = (event: MouseEvent): void => {
+    if (!this.tzMenu.classList.contains('is-open')) return;
+    const target = event.target as Node | null;
+    if (target && !this.tzMenu.contains(target) && !this.tzBtn.contains(target)) {
+      this.closeTzMenu();
+    }
+  };
+
+  private closeTzMenu(): void {
+    this.tzMenu.classList.remove('is-open');
+    this.tzBtn.setAttribute('aria-expanded', 'false');
+  }
+
   private onKeyDown = (event: KeyboardEvent): void => {
+    if (event.code === 'Escape' && this.tzMenu.classList.contains('is-open')) {
+      this.closeTzMenu();
+      return;
+    }
     const activeTag = document.activeElement?.tagName;
     if (
       this.dialog.open ||
@@ -487,8 +548,13 @@ export class HudController {
   }
 
   selectTimeZoneValue(zone: string): void {
-    const hasExact = CURATED_TIMEZONES.some((t) => t.id === zone);
-    this.tzSelect.value = hasExact ? zone : 'LOCAL';
+    const match = CURATED_TIMEZONES.find((t) => t.id === zone) ?? CURATED_TIMEZONES[0];
+    this.tzBtnLabel.textContent = match.label;
+    for (const [id, btn] of this.tzOptionBtns.entries()) {
+      const selected = id === match.id;
+      btn.classList.toggle('is-selected', selected);
+      btn.setAttribute('aria-selected', String(selected));
+    }
   }
 
   updateCountdown(snapshot: CountdownSnapshot, ignitionRunning: boolean, gyroActive = false): void {
@@ -641,6 +707,7 @@ export class HudController {
 
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('click', this.onDocClick);
     if (this.noticeTimer !== null) {
       window.clearTimeout(this.noticeTimer);
     }

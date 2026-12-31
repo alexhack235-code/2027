@@ -11,6 +11,7 @@ export class ForceFieldSolver {
   private pulseRadius = -1;
   private pulseStrength = 0;
   private wasConverging = false;
+  private lastSweepShockwaveMs = 0;
 
   triggerPulse(strength = 1.0): void {
     this.pulseRadius = 0.15;
@@ -23,6 +24,8 @@ export class ForceFieldSolver {
     dt: number,
     isReducedMotion: boolean,
     ignitionActive: boolean,
+    onShockwave?: (x: number, y: number, colorHex: number, maxRadius: number) => void,
+    onSweep?: (intensity: number) => void,
   ): void {
     if (ignitionActive) return;
 
@@ -34,8 +37,19 @@ export class ForceFieldSolver {
 
     if (isConverging && !this.wasConverging) {
       this.triggerPulse(0.75);
+      onShockwave?.(0, 0, 0xfcd34d, 5.4);
     }
     this.wasConverging = isConverging;
+
+    if (force.active && !isConverging) {
+      const speed = Math.hypot(force.velocity.x, force.velocity.y);
+      const nowMs = performance.now();
+      if (speed > 7.5 && nowMs - this.lastSweepShockwaveMs > 520) {
+        this.lastSweepShockwaveMs = nowMs;
+        onShockwave?.(force.primaryPoint.x, force.primaryPoint.y, 0x5eead4, 3.6);
+        onSweep?.(Math.min(1, speed / 15));
+      }
+    }
 
     // Drive convergence & spatial depth scale
     if (isConverging) {
@@ -45,7 +59,7 @@ export class ForceFieldSolver {
       field.setConvergence(0.28);
       field.setSpringMultiplier(0.95);
     } else {
-      field.setConvergence(0.42);
+      field.setConvergence(0.56);
       field.setSpringMultiplier(1.0);
     }
 

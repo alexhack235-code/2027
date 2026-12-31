@@ -10,6 +10,7 @@ import { PointerFallback } from './interaction/PointerFallback.ts';
 import { MorphSolver } from './particles/MorphSolver.ts';
 import { AdaptiveQuality } from './particles/AdaptiveQuality.ts';
 import { RobotCompanion } from './particles/RobotCompanion.ts';
+import { ShockwaveRings } from './particles/ShockwaveRings.ts';
 import {
   DIGIT_PARTICLE_COUNT,
   HALO_PARTICLE_COUNT,
@@ -56,7 +57,9 @@ async function bootstrap(): Promise<void> {
 
   const morphSolver = new MorphSolver(HALO_PARTICLE_COUNT);
   const robotCompanion = new RobotCompanion();
+  const shockwaves = new ShockwaveRings();
   field.addSceneObject(robotCompanion.group);
+  field.addSceneObject(shockwaves.group);
   const pointerFallback = new PointerFallback(canvas);
   const gyroController = new GyroController();
   const handTracker = new HandTracker();
@@ -71,6 +74,9 @@ async function bootstrap(): Promise<void> {
   let rafId = 0;
   let lastDigits = '';
   let wasReached = false;
+  let wasFinalTenMode = false;
+  let lastFinalSecond = -1;
+  let celebrationBurstFired = false;
 
   const applyAdaptivePreset = (): void => {
     const preset = learner.getAdaptivePreset();
@@ -83,12 +89,22 @@ async function bootstrap(): Promise<void> {
     hud.updateProfileUI(learner.getProfile(), preset.greetingLine);
   };
 
+  const isFinalTenSeconds = (snap: ReturnType<CountdownEngine['getSnapshot']>): boolean =>
+    !snap.isReached &&
+    snap.days === 0 &&
+    snap.hours === 0 &&
+    snap.minutes === 0 &&
+    snap.seconds >= 1 &&
+    snap.seconds <= 10;
+
   const rebuildTargets = (forceAll = false): void => {
     const { width, height } = field.getWorldViewportBounds();
     const snap = countdown.getSnapshot();
 
     if (snap.isReached || ignition.isRunning()) {
       sampler.applyYearMonumentTargets(field.targets, field.energies, width, height);
+    } else if (isFinalTenSeconds(snap)) {
+      sampler.applyFinalSecondsTargets(snap.seconds, field.targets, field.energies, width, height);
     } else {
       sampler.applyCountdownTargets(
         snap.formattedDigits,
@@ -151,6 +167,7 @@ async function bootstrap(): Promise<void> {
           await gyroController.enable();
           hud.updateGyroState(true);
           forceSolver.triggerPulse(0.5);
+          hud.showNotice('Gyro calibrated to current angle', true);
         } catch {
           gyroController.disable();
           hud.updateGyroState(false);
@@ -183,12 +200,16 @@ async function bootstrap(): Promise<void> {
           countdown.resetToLive();
           ignition.reset();
           wasReached = false;
+          wasFinalTenMode = false;
+          lastFinalSecond = -1;
+          celebrationBurstFired = false;
           field.setIgnition(0);
+          field.setEscalation(0);
           field.setSpringMultiplier(1.0);
           rebuildTargets(true);
           hud.updateIntentionBanner('', false);
         } else {
-          countdown.startSimulation(4);
+          countdown.startSimulation(6);
         }
       },
       onChangeTimeZone: (zone) => {
@@ -264,14 +285,28 @@ async function bootstrap(): Promise<void> {
     if (qualityChange) {
       field.setDrawCount(qualityChange.drawCount);
       field.setPixelRatioCap(qualityChange.pixelRatioCap);
+      field.setBloomEnabled(qualityChange.drawCount > 17_000);
     }
 
     const snap = countdown.getSnapshot();
+    const finalTen = isFinalTenSeconds(snap);
+    const isFinalMinute = !snap.isReached && snap.days === 0 && snap.hours === 0 && snap.minutes === 0;
+    const escalation = snap.isReached ? 1.0 : isFinalMinute ? 1.0 - snap.seconds / 60 : 0.0;
+    field.setEscalation(escalation);
+
     if (snap.isReached && !wasReached) {
       wasReached = true;
+      celebrationBurstFired = false;
       ignition.start();
-    } else if (!snap.isReached && snap.formattedDigits !== lastDigits && !ignition.isRunning()) {
+    } else if (!snap.isReached && (snap.formattedDigits !== lastDigits || finalTen !== wasFinalTenMode) && !ignition.isRunning()) {
+      wasFinalTenMode = finalTen;
       rebuildTargets(false);
+      if (finalTen && snap.seconds !== lastFinalSecond) {
+        lastFinalSecond = snap.seconds;
+        shockwaves.spawn(0, 0.1, 0, 0xfcd34d, 5.2, 0.95);
+        forceSolver.triggerPulse(0.6);
+        synth.playTickPulse(snap.seconds);
+      }
     }
 
     const { width, height } = field.getWorldViewportBounds();
@@ -289,13 +324,20 @@ async function bootstrap(): Promise<void> {
     if (!isPaused) {
       if (ignition.isRunning()) {
         ignition.update(dt, field, sampler, isReducedMotion);
+        const phase = ignition.getPhase();
+        if (phase === 'ERUPTION' && !celebrationBurstFired) {
+          celebrationBurstFired = true;
+          shockwaves.spawn(0, 0.1, 0, 0xfcd34d, 7.6, 1.45);
+          shockwaves.spawn(0, 0.1, 0.2, 0x5eead4, 6.4, 1.25);
+          synth.playMidnightFanfare();
+        }
         const intention = learner.getProfile().intention2027;
         const celebrationText = intention
           ? `WELCOME TO AGI ERA · ${intention}`
           : 'WELCOME TO AGI ERA';
         hud.updateIntentionBanner(
           celebrationText,
-          ignition.getPhase() === 'CELEBRATION',
+          phase === 'CELEBRATION',
         );
       }
 
@@ -305,6 +347,8 @@ async function bootstrap(): Promise<void> {
         dt,
         isReducedMotion,
         ignition.isHoldingParticles(),
+        (x, y, colorHex, maxRadius) => shockwaves.spawn(x, y, 0.1, colorHex, maxRadius, 1.0),
+        (intensity) => synth.playSweepWhoosh(intensity),
       );
 
       if (activeForce.source === 'GYRO' || (gyroController.isActive() && gyroController.hasLiveReading() && !handForce)) {
@@ -326,6 +370,7 @@ async function bootstrap(): Promise<void> {
     }
 
     morphSolver.updateOrbitalHalo(field.targets, elapsed, isReducedMotion);
+    shockwaves.update(dt, isReducedMotion);
     robotCompanion.update(
       dt,
       elapsed,
@@ -335,6 +380,7 @@ async function bootstrap(): Promise<void> {
       ignition.isRunning(),
       isReducedMotion,
       isPaused,
+      escalation,
     );
     field.update(dt, elapsed);
 
@@ -385,6 +431,7 @@ async function bootstrap(): Promise<void> {
     pointerFallback.dispose();
     synth.dispose();
     hud.dispose();
+    shockwaves.dispose();
     robotCompanion.dispose();
     field.dispose();
   });

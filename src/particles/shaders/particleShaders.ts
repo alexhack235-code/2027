@@ -8,7 +8,9 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
   uniform float uPixelRatio;
   uniform float uConvergence;
   uniform float uIgnition;
+  uniform float uEscalation;
   uniform float uScaleZoom;
+  uniform float uPointScale;
 
   varying float vEnergy;
   varying float vRole;
@@ -31,8 +33,8 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
     vDepth = clamp(1.0 - (dist - 4.0) / 14.0, 0.2, 1.0);
 
     float roleSize = mix(1.05, 1.24, aRole);
-    float energyBoost = 1.0 + aEnergy * 0.55 + uIgnition * 0.28;
-    float basePoint = 34.0 * aScale * roleSize * energyBoost * uPixelRatio;
+    float energyBoost = 1.0 + aEnergy * 0.58 + uIgnition * 0.28 + uEscalation * 0.16;
+    float basePoint = 34.0 * aScale * roleSize * energyBoost * uPixelRatio * uPointScale;
 
     gl_PointSize = clamp(basePoint / dist, 1.65, 24.0);
     gl_Position = projectionMatrix * mvPosition;
@@ -43,6 +45,7 @@ export const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uConvergence;
   uniform float uIgnition;
+  uniform float uEscalation;
   uniform float uGoldTintBias;
   uniform float uThemeMode;
 
@@ -70,10 +73,10 @@ export const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
     vec3 champagneGold = vec3(0.99, 0.84, 0.46);
 
     vec3 ambientColor = mix(cyanBase, cobaltTint, clamp(uThemeMode * 0.5, 0.0, 1.0));
-    vec3 digitColor = mix(iceCore, champagneGold, clamp(uGoldTintBias * 0.45 + uConvergence * 0.55 + uIgnition * 0.8, 0.0, 1.0));
+    vec3 digitColor = mix(iceCore, champagneGold, clamp(uGoldTintBias * 0.42 + uConvergence * 0.52 + uEscalation * 0.45 + uIgnition * 0.85, 0.0, 1.0));
 
     vec3 baseColor = mix(ambientColor, digitColor, vRole * 0.78 + vEnergy * 0.22);
-    baseColor = mix(baseColor, champagneGold, clamp(vEnergy * 0.45 + uIgnition * 0.65, 0.0, 0.92));
+    baseColor = mix(baseColor, champagneGold, clamp(vEnergy * 0.45 + uEscalation * 0.35 + uIgnition * 0.65, 0.0, 0.94));
 
     // Luminance-safe additive alpha so dense digits stay crisp while orbital dust shines
     float twinkle = 0.90 + 0.10 * sin(uTime * 1.8 + vPhase);

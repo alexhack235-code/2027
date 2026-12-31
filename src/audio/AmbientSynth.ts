@@ -1,7 +1,7 @@
 /**
  * Optional, muted-by-default procedural Web Audio synthesizer.
- * Generates a subtle warm harmonic pad whose filter & fifth shimmer swell
- * organically during particle convergence ("all come together").
+ * Generates a warm harmonic pad plus final-10s tick chimes, sweep shimmers,
+ * and a midnight Cmaj9 fanfare on 2027 // WELCOME TO AGI ERA ignition.
  */
 export class AmbientSynth {
   private ctx: AudioContext | null = null;
@@ -9,6 +9,7 @@ export class AmbientSynth {
   private filter: BiquadFilterNode | null = null;
   private shimmerGain: GainNode | null = null;
   private enabled = false;
+  private lastWhooshMs = 0;
 
   isEnabled(): boolean {
     return this.enabled;
@@ -18,7 +19,9 @@ export class AmbientSynth {
     if (this.enabled) return;
 
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) {
         throw new Error('Web Audio API is unavailable in this browser.');
       }
@@ -32,26 +35,23 @@ export class AmbientSynth {
       filter.frequency.value = 240;
       filter.Q.value = 0.85;
 
-      // C2 fundamental sine
       const oscRoot = ctx.createOscillator();
       oscRoot.type = 'sine';
-      oscRoot.frequency.value = 65.41;
+      oscRoot.frequency.value = 65.41; // C2
       const rootGain = ctx.createGain();
       rootGain.gain.value = 0.55;
       oscRoot.connect(rootGain).connect(filter);
 
-      // G2 warm fifth triangle
       const oscFifth = ctx.createOscillator();
       oscFifth.type = 'triangle';
-      oscFifth.frequency.value = 98.0;
+      oscFifth.frequency.value = 98.0; // G2
       const fifthGain = ctx.createGain();
       fifthGain.gain.value = 0.25;
       oscFifth.connect(fifthGain).connect(filter);
 
-      // D4 crystalline convergence shimmer sine
       const oscShimmer = ctx.createOscillator();
       oscShimmer.type = 'sine';
-      oscShimmer.frequency.value = 293.66;
+      oscShimmer.frequency.value = 293.66; // D4
       const shimmerGain = ctx.createGain();
       shimmerGain.gain.value = 0.03;
       oscShimmer.connect(shimmerGain).connect(filter);
@@ -82,8 +82,73 @@ export class AmbientSynth {
     if (!this.enabled || !this.ctx || !this.filter || !this.shimmerGain) return;
     const now = this.ctx.currentTime;
     const energy = Math.min(1, convergence * 0.75 + ignition * 0.45);
-    this.filter.frequency.setTargetAtTime(220 + energy * 720, now, 0.14);
-    this.shimmerGain.gain.setTargetAtTime(0.025 + energy * 0.12, now, 0.14);
+    this.filter.frequency.setTargetAtTime(220 + energy * 760, now, 0.14);
+    this.shimmerGain.gain.setTargetAtTime(0.025 + energy * 0.13, now, 0.14);
+  }
+
+  playTickPulse(secondsLeft: number): void {
+    if (!this.enabled || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    // Pitch climbs smoothly from C5 (523Hz) toward G5 (784Hz) as T-0 approaches
+    const step = Math.max(0, Math.min(10, 10 - secondsLeft));
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(523.25 + step * 26.0, now);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.055, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.4);
+  }
+
+  playSweepWhoosh(intensity = 0.7): void {
+    if (!this.enabled || !this.ctx) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastWhooshMs < 460) return;
+    this.lastWhooshMs = nowMs;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.22);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.022 * Math.min(1, intensity), now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+
+    osc.connect(gain).connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.32);
+  }
+
+  playMidnightFanfare(): void {
+    if (!this.enabled || !this.ctx) return;
+    const notes = [261.63, 329.63, 392.0, 493.88, 587.33]; // Cmaj9 crystalline arpeggio
+    const baseNow = this.ctx.currentTime;
+
+    notes.forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const t = baseNow + idx * 0.09;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.05, t + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 2.5);
+    });
   }
 
   disable(): void {
