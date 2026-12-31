@@ -32,6 +32,9 @@ export class ParticleField {
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.ShaderMaterial;
   private readonly points: THREE.Points;
+  private readonly outerReticle: THREE.Mesh;
+  private readonly innerReticle: THREE.Mesh;
+  private readonly reticleMat: THREE.MeshBasicMaterial;
 
   readonly positions: Float32Array;
   readonly velocities: Float32Array;
@@ -143,6 +146,21 @@ export class ParticleField {
     this.points = new THREE.Points(this.geometry, this.material);
     this.points.frustumCulled = false;
     this.scene.add(this.points);
+
+    // Minimalist spatial observatory reticle rings framing the particle void
+    this.reticleMat = new THREE.MeshBasicMaterial({
+      color: 0x5eead4,
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.outerReticle = new THREE.Mesh(new THREE.RingGeometry(4.65, 4.685, 96), this.reticleMat);
+    this.outerReticle.position.z = -1.2;
+    this.innerReticle = new THREE.Mesh(new THREE.RingGeometry(3.2, 3.22, 72), this.reticleMat);
+    this.innerReticle.position.z = -0.8;
+    this.scene.add(this.outerReticle, this.innerReticle);
   }
 
   private seedInitialDistribution(scales: Float32Array, phases: Float32Array): void {
@@ -215,6 +233,8 @@ export class ParticleField {
   setEscalation(value: number): void {
     const clamped = Math.max(0, Math.min(1, value));
     this.material.uniforms.uEscalation.value = clamped;
+    this.reticleMat.color.setHex(clamped > 0.45 || this.ignition > 0.3 ? 0xfcd34d : 0x5eead4);
+    this.reticleMat.opacity = 0.12 + clamped * 0.14 + this.ignition * 0.12;
     if (this.bloomPass) {
       this.bloomPass.strength = 0.48 + clamped * 0.24 + this.ignition * 0.26;
     }
@@ -357,6 +377,16 @@ export class ParticleField {
     this.points.rotation.x += (this.targetTiltX - this.points.rotation.x) * camLerp;
     this.points.rotation.y += (this.targetTiltY - this.points.rotation.y) * camLerp;
 
+    const reticleScale = this.scaleZoom * (1.0 - this.material.uniforms.uEscalation.value * 0.14);
+    this.outerReticle.scale.setScalar(reticleScale);
+    this.innerReticle.scale.setScalar(reticleScale);
+    if (!this.paused && !this.reducedMotion) {
+      this.outerReticle.rotation.z = elapsed * 0.04;
+      this.innerReticle.rotation.z = -elapsed * 0.07;
+      this.outerReticle.rotation.x = Math.sin(elapsed * 0.18) * 0.16;
+      this.innerReticle.rotation.y = Math.cos(elapsed * 0.15) * 0.18;
+    }
+
     if (this.bloomEnabled && this.composer) {
       this.composer.render();
     } else {
@@ -377,6 +407,9 @@ export class ParticleField {
     if (this.disposed) return;
     this.disposed = true;
     this.composer?.dispose();
+    this.outerReticle.geometry.dispose();
+    this.innerReticle.geometry.dispose();
+    this.reticleMat.dispose();
     this.geometry.dispose();
     this.material.dispose();
     this.renderer.dispose();

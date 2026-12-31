@@ -89,8 +89,11 @@ export class HudController {
 
   private noticeEl: HTMLElement | null = null;
   private noticeTimer: number | null = null;
+  private idleTimer: number | null = null;
   private hudHidden = false;
+  private idleHidden = false;
   private lastTimeText = '';
+  private readonly idleTimeoutMs = 5000;
 
   constructor(
     root: HTMLElement,
@@ -247,7 +250,7 @@ export class HudController {
     this.previewBtn = document.createElement('button');
     this.previewBtn.type = 'button';
     this.previewBtn.className = 'dock-btn is-gold';
-    setDualLabelButton(this.previewBtn, 'Preview 2027', '2027');
+    setDualLabelButton(this.previewBtn, '60s Finale', '60s');
 
     dock.append(this.cameraBtn, this.gyroBtn, this.telemetryPill, this.audioBtn, this.previewBtn);
 
@@ -284,6 +287,7 @@ export class HudController {
 
     this.root.append(this.shell, this.intentionBanner, this.dialog);
     this.bindEvents();
+    this.resetIdleTimer();
   }
 
   private buildProfileDialog() {
@@ -490,7 +494,32 @@ export class HudController {
       }
     });
 
+    this.dialog.addEventListener('close', () => this.resetIdleTimer());
+
     window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('pointermove', this.onUserActivity, { passive: true });
+    window.addEventListener('pointerdown', this.onUserActivity, { passive: true });
+    window.addEventListener('touchstart', this.onUserActivity, { passive: true });
+  }
+
+  private onUserActivity = (): void => {
+    this.resetIdleTimer();
+  };
+
+  private resetIdleTimer(): void {
+    if (this.idleHidden) {
+      this.idleHidden = false;
+      this.shell.classList.remove('is-idle-hidden');
+    }
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+    }
+    this.idleTimer = window.setTimeout(() => {
+      if (!this.hudHidden && !this.dialog.open && !this.tzMenu.classList.contains('is-open')) {
+        this.idleHidden = true;
+        this.shell.classList.add('is-idle-hidden');
+      }
+    }, this.idleTimeoutMs);
   }
 
   private onDocClick = (event: MouseEvent): void => {
@@ -507,6 +536,7 @@ export class HudController {
   }
 
   private onKeyDown = (event: KeyboardEvent): void => {
+    this.resetIdleTimer();
     if (event.code === 'Escape' && this.tzMenu.classList.contains('is-open')) {
       this.closeTzMenu();
       return;
@@ -544,6 +574,8 @@ export class HudController {
     this.shell.classList.toggle('is-hidden', this.hudHidden);
     if (this.hudHidden) {
       this.showNotice('HUD hidden · Tap or press H', true);
+    } else {
+      this.resetIdleTimer();
     }
   }
 
@@ -571,7 +603,7 @@ export class HudController {
     } else {
       this.statusText.textContent = gyroActive ? 'GYRO' : 'LIVE';
       this.statusDot.classList.remove('is-gold');
-      setDualLabelButton(this.previewBtn, 'Preview 2027', '2027');
+      setDualLabelButton(this.previewBtn, '60s Finale', '60s');
     }
   }
 
@@ -707,7 +739,13 @@ export class HudController {
 
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('pointermove', this.onUserActivity);
+    window.removeEventListener('pointerdown', this.onUserActivity);
+    window.removeEventListener('touchstart', this.onUserActivity);
     document.removeEventListener('click', this.onDocClick);
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+    }
     if (this.noticeTimer !== null) {
       window.clearTimeout(this.noticeTimer);
     }

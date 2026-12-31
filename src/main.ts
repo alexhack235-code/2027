@@ -70,12 +70,14 @@ async function bootstrap(): Promise<void> {
   const adaptiveQuality = new AdaptiveQuality();
 
   let isPaused = false;
+  let userMutedAudio = false;
   let isTabHidden = document.hidden;
   let rafId = 0;
   let lastDigits = '';
   let wasReached = false;
   let wasFinalTenMode = false;
   let lastFinalSecond = -1;
+  let lastMinuteTickSecond = -1;
   let celebrationBurstFired = false;
 
   const applyAdaptivePreset = (): void => {
@@ -177,12 +179,14 @@ async function bootstrap(): Promise<void> {
       onToggleAudio: async () => {
         if (synth.isEnabled()) {
           synth.disable();
+          userMutedAudio = true;
           learner.setAudioPreference(false);
           hud.updateAudioState(false);
           return;
         }
         try {
           await synth.enable();
+          userMutedAudio = false;
           learner.setAudioPreference(true);
           hud.updateAudioState(true);
         } catch {
@@ -202,6 +206,7 @@ async function bootstrap(): Promise<void> {
           wasReached = false;
           wasFinalTenMode = false;
           lastFinalSecond = -1;
+          lastMinuteTickSecond = -1;
           celebrationBurstFired = false;
           field.setIgnition(0);
           field.setEscalation(0);
@@ -209,7 +214,16 @@ async function bootstrap(): Promise<void> {
           rebuildTargets(true);
           hud.updateIntentionBanner('', false);
         } else {
-          countdown.startSimulation(6);
+          lastMinuteTickSecond = -1;
+          countdown.startSimulation(60);
+          if (!synth.isEnabled() && !userMutedAudio) {
+            void synth
+              .enable()
+              .then(() => hud.updateAudioState(true))
+              .catch(() => {
+                /* Ignore autoplay blocks cleanly */
+              });
+          }
         }
       },
       onChangeTimeZone: (zone) => {
@@ -290,8 +304,10 @@ async function bootstrap(): Promise<void> {
 
     const snap = countdown.getSnapshot();
     const finalTen = isFinalTenSeconds(snap);
-    const isFinalMinute = !snap.isReached && snap.days === 0 && snap.hours === 0 && snap.minutes === 0;
-    const escalation = snap.isReached ? 1.0 : isFinalMinute ? 1.0 - snap.seconds / 60 : 0.0;
+    const totalRemainingSec =
+      snap.days * 86400 + snap.hours * 3600 + snap.minutes * 60 + snap.seconds;
+    const isFinalSixty = !snap.isReached && totalRemainingSec >= 1 && totalRemainingSec <= 60;
+    const escalation = snap.isReached ? 1.0 : isFinalSixty ? 1.0 - totalRemainingSec / 60 : 0.0;
     field.setEscalation(escalation);
 
     if (snap.isReached && !wasReached) {
@@ -306,6 +322,10 @@ async function bootstrap(): Promise<void> {
         shockwaves.spawn(0, 0.1, 0, 0xfcd34d, 5.2, 0.95);
         forceSolver.triggerPulse(0.6);
         synth.playTickPulse(snap.seconds);
+      } else if (isFinalSixty && !finalTen && totalRemainingSec !== lastMinuteTickSecond) {
+        lastMinuteTickSecond = totalRemainingSec;
+        shockwaves.spawn(0, 0.1, 0, 0x5eead4, 3.8, 0.85);
+        synth.playTickPulse(totalRemainingSec);
       }
     }
 

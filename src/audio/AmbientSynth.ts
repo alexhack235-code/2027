@@ -92,14 +92,24 @@ export class AmbientSynth {
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
 
-    // Pitch climbs smoothly from C5 (523Hz) toward G5 (784Hz) as T-0 approaches
-    const step = Math.max(0, Math.min(10, 10 - secondsLeft));
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(523.25 + step * 26.0, now);
-
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.055, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+    const clamped = Math.max(0, Math.min(60, secondsLeft));
+    if (clamped <= 10) {
+      // Final 10 seconds: climbing crystalline chimes from C5 (523Hz) -> G5 (784Hz)
+      const step = 10 - clamped;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(523.25 + step * 26.0, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.055, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+    } else {
+      // 60s -> 11s: subtle futuristic chronometer heartbeat tick
+      const progress = (60 - clamped) / 50;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(310 + progress * 140, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.016 + progress * 0.016, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    }
 
     osc.connect(gain).connect(this.ctx.destination);
     osc.start(now);

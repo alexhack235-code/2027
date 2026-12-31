@@ -81,7 +81,7 @@ export class CountdownEngine {
     this.cachedFormattedKey = '';
   }
 
-  startSimulation(secondsFromZero = 5): void {
+  startSimulation(secondsFromZero = 60): void {
     const api = this.temporal ?? getTemporal();
     const now = api.Now.zonedDateTimeISO(this.timeZone);
     this.simulationTarget = now.add({ seconds: Math.max(1, secondsFromZero) });
