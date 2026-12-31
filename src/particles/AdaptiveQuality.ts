@@ -24,6 +24,10 @@ export class AdaptiveQuality {
   private sampleCount = 0;
   private rollingSum = 0;
 
+  constructor(initialTier = 0) {
+    this.tierIndex = Math.max(0, Math.min(QUALITY_TIERS.length - 1, initialTier));
+  }
+
   getCurrentTier(): QualityTier {
     return QUALITY_TIERS[this.tierIndex];
   }

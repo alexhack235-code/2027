@@ -55,8 +55,11 @@ export class CountdownEngine {
   private temporal: TemporalApi | null = null;
   private timeZone: string;
   private simulationTarget: ReturnType<TemporalApi['ZonedDateTime']['from']> | null = null;
+  private cachedTargetInstant: ReturnType<TemporalApi['ZonedDateTime']['from']> | null = null;
   private cachedFormattedKey = '';
   private cachedHumanReadable = '';
+  private lastEpochSecond = -1;
+  private cachedSnapshot: CountdownSnapshot | null = null;
 
   constructor(initialTimeZone?: string) {
     this.timeZone = initialTimeZone && initialTimeZone !== 'LOCAL'
@@ -78,19 +81,25 @@ export class CountdownEngine {
     // Validate IANA zone via Temporal before committing
     api.Now.zonedDateTimeISO(resolved);
     this.timeZone = resolved;
+    this.cachedTargetInstant = null;
     this.cachedFormattedKey = '';
+    this.lastEpochSecond = -1;
   }
 
   startSimulation(secondsFromZero = 60): void {
     const api = this.temporal ?? getTemporal();
     const now = api.Now.zonedDateTimeISO(this.timeZone);
     this.simulationTarget = now.add({ seconds: Math.max(1, secondsFromZero) });
+    this.cachedTargetInstant = null;
     this.cachedFormattedKey = '';
+    this.lastEpochSecond = -1;
   }
 
   resetToLive(): void {
     this.simulationTarget = null;
+    this.cachedTargetInstant = null;
     this.cachedFormattedKey = '';
+    this.lastEpochSecond = -1;
   }
 
   isSimulating(): boolean {
@@ -101,15 +110,30 @@ export class CountdownEngine {
     if (this.simulationTarget) {
       return this.simulationTarget;
     }
-    return api.PlainDate.from(TARGET_DATE_2027)
-      .toPlainDateTime(TARGET_TIME_MIDNIGHT)
-      .toZonedDateTime(this.timeZone);
+    if (!this.cachedTargetInstant) {
+      this.cachedTargetInstant = api.PlainDate.from(TARGET_DATE_2027)
+        .toPlainDateTime(TARGET_TIME_MIDNIGHT)
+        .toZonedDateTime(this.timeZone);
+    }
+    return this.cachedTargetInstant;
   }
 
   getSnapshot(): CountdownSnapshot {
+    const nowEpochMs = Date.now();
+    const nowEpochSec = Math.floor(nowEpochMs / 1000);
+    if (this.cachedSnapshot && nowEpochSec === this.lastEpochSecond) {
+      this.cachedSnapshot.milliseconds = nowEpochMs % 1000;
+      this.cachedSnapshot.progressToMidnight = this.cachedSnapshot.isReached
+        ? 0
+        : (nowEpochMs % 1000) / 1000;
+      return this.cachedSnapshot;
+    }
+
+    this.lastEpochSecond = nowEpochSec;
     const api = this.temporal ?? getTemporal();
     const now = api.Now.zonedDateTimeISO(this.timeZone);
-    return this.computeSnapshotAt(now, api);
+    this.cachedSnapshot = this.computeSnapshotAt(now, api);
+    return this.cachedSnapshot;
   }
 
   computeSnapshotAt(

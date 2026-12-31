@@ -19,7 +19,16 @@ import {
 import { TextTargetSampler } from './particles/TextTargetSampler.ts';
 import { PreferenceLearner } from './personalization/PreferenceLearner.ts';
 import { HandConstellationCanvas } from './vision/HandConstellationCanvas.ts';
-import { HandTracker } from './vision/HandTracker.ts';
+import type { HandTracker } from './vision/HandTracker.ts';
+
+function detectLowEndDevice(): { isLowEnd: boolean; isUltraLowEnd: boolean } {
+  const cores = navigator.hardwareConcurrency || 4;
+  const mem = (navigator as { deviceMemory?: number }).deviceMemory;
+  const isMobile = window.matchMedia('(pointer: coarse)').matches && window.innerWidth < 768;
+  const isUltraLowEnd = cores <= 2 || (mem !== undefined && mem <= 2);
+  const isLowEnd = isUltraLowEnd || isMobile || cores <= 4 || (mem !== undefined && mem <= 4);
+  return { isLowEnd, isUltraLowEnd };
+}
 
 function renderWebGLFallback(hudRoot: HTMLElement): void {
   const notice = document.createElement('div');
@@ -53,7 +62,6 @@ async function bootstrap(): Promise<void> {
   }
 
   const sampler = new TextTargetSampler();
-  await sampler.warmup();
 
   const morphSolver = new MorphSolver(HALO_PARTICLE_COUNT);
   const robotCompanion = new RobotCompanion();
@@ -62,12 +70,20 @@ async function bootstrap(): Promise<void> {
   field.addSceneObject(shockwaves.group);
   const pointerFallback = new PointerFallback(canvas);
   const gyroController = new GyroController();
-  const handTracker = new HandTracker();
+  let handTracker: HandTracker | null = null;
   const forceSolver = new ForceFieldSolver();
   const ignition = new IgnitionChoreographer();
   const synth = new AmbientSynth();
   const constellation = new HandConstellationCanvas();
-  const adaptiveQuality = new AdaptiveQuality();
+
+  const { isLowEnd, isUltraLowEnd } = detectLowEndDevice();
+  const adaptiveQuality = new AdaptiveQuality(isUltraLowEnd ? 2 : isLowEnd ? 1 : 0);
+  const initialTier = adaptiveQuality.getCurrentTier();
+  field.setDrawCount(initialTier.drawCount);
+  field.setPixelRatioCap(initialTier.pixelRatioCap);
+  if (isUltraLowEnd) {
+    field.setBloomEnabled(false);
+  }
 
   let isPaused = false;
   let userMutedAudio = false;
@@ -139,18 +155,22 @@ async function bootstrap(): Promise<void> {
     GyroController.isSupported(),
     {
       onToggleCamera: async () => {
-        if (handTracker.isActive()) {
+        if (handTracker?.isActive()) {
           handTracker.disable();
           hud.updateCameraState('IDLE');
           return;
         }
         hud.updateCameraState('INITIALIZING');
         try {
+          if (!handTracker) {
+            const mod = await import('./vision/HandTracker.ts');
+            handTracker = new mod.HandTracker();
+          }
           await handTracker.enable();
           hud.updateCameraState('ACTIVE');
           forceSolver.triggerPulse(0.6);
         } catch {
-          handTracker.disable();
+          handTracker?.disable();
           hud.updateCameraState('IDLE');
           hud.showNotice('Camera unavailable — Gyro / Touch Mode active.');
         }
@@ -196,7 +216,7 @@ async function bootstrap(): Promise<void> {
       onTogglePause: () => {
         isPaused = !isPaused;
         field.setPaused(isPaused);
-        handTracker.setPaused(isPaused);
+        handTracker?.setPaused(isPaused);
         hud.updatePauseState(isPaused);
       },
       onTogglePreview: () => {
@@ -249,6 +269,7 @@ async function bootstrap(): Promise<void> {
     },
   );
 
+  sampler.warmupSync(() => rebuildTargets(true));
   applyAdaptivePreset();
   rebuildTargets(true);
 
@@ -330,14 +351,14 @@ async function bootstrap(): Promise<void> {
     }
 
     const { width, height } = field.getWorldViewportBounds();
-    const handForce = handTracker.sampleForce(width, height, now);
+    const handForce = handTracker ? handTracker.sampleForce(width, height, now) : null;
     const pointerForce = pointerFallback.sampleForce(width, height, now);
     const gyroForce = gyroController.sampleForce(width, height);
     const activeForce =
       handForce ??
       (pointerForce.active ? pointerForce : gyroForce ?? pointerForce);
 
-    if (handTracker.isActive()) {
+    if (handTracker?.isActive()) {
       constellation.render(handTracker.getLatestSmoothedLandmarks(), activeForce.gesture);
     }
 
@@ -412,7 +433,7 @@ async function bootstrap(): Promise<void> {
     hud.updateCountdown(snap, ignition.isRunning(), gyroController.isActive());
     hud.updateTelemetry(
       activeForce,
-      handTracker.isActive(),
+      handTracker?.isActive() ?? false,
       gyroController.isActive(),
       ignition.isRunning(),
     );
@@ -424,7 +445,7 @@ async function bootstrap(): Promise<void> {
     isTabHidden = document.hidden;
     if (isTabHidden) {
       learner.flush();
-      handTracker.setPaused(true);
+      handTracker?.setPaused(true);
       if (rafId !== 0) {
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -432,7 +453,7 @@ async function bootstrap(): Promise<void> {
     } else {
       lastTime = performance.now();
       adaptiveQuality.resetWindow();
-      handTracker.setPaused(isPaused);
+      handTracker?.setPaused(isPaused);
       if (rafId === 0) {
         rafId = requestAnimationFrame(tick);
       }
@@ -446,7 +467,7 @@ async function bootstrap(): Promise<void> {
       cancelAnimationFrame(rafId);
     }
     learner.flush();
-    handTracker.dispose();
+    handTracker?.dispose();
     gyroController.dispose();
     pointerFallback.dispose();
     synth.dispose();

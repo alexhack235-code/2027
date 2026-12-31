@@ -58,6 +58,8 @@ export class ParticleField {
   private scaleZoom = 1.0;
   private targetScaleZoom = 1.0;
   private ignition = 0.0;
+  private escalation = 0.0;
+  private isMobileViewport = window.innerWidth < 768;
   private baseStiffness = 7.5;
   private springMultiplier = 1.0;
   private curlAmplitude = 0.55;
@@ -232,12 +234,18 @@ export class ParticleField {
 
   setEscalation(value: number): void {
     const clamped = Math.max(0, Math.min(1, value));
+    this.escalation = clamped;
     this.material.uniforms.uEscalation.value = clamped;
     this.reticleMat.color.setHex(clamped > 0.45 || this.ignition > 0.3 ? 0xfcd34d : 0x5eead4);
     this.reticleMat.opacity = 0.12 + clamped * 0.14 + this.ignition * 0.12;
-    if (this.bloomPass) {
-      this.bloomPass.strength = 0.48 + clamped * 0.24 + this.ignition * 0.26;
-    }
+    this.syncBloomStrength();
+  }
+
+  private syncBloomStrength(): void {
+    if (!this.bloomPass) return;
+    const base = this.isMobileViewport ? 0.32 : 0.48;
+    const boost = (this.isMobileViewport ? 0.15 : 0.24) * this.escalation + (this.isMobileViewport ? 0.16 : 0.26) * this.ignition;
+    this.bloomPass.strength = base + boost;
   }
 
   setBloomEnabled(enabled: boolean): void {
@@ -277,6 +285,12 @@ export class ParticleField {
     this.geometry.setDrawRange(0, clamped);
   }
 
+  getActiveDrawCount(): number {
+    return this.geometry.drawRange.count === Infinity
+      ? this.count
+      : Math.min(this.count, this.geometry.drawRange.count);
+  }
+
   setPixelRatioCap(cap: number): void {
     const pr = Math.min(window.devicePixelRatio || 1, cap);
     this.renderer.setPixelRatio(pr);
@@ -290,14 +304,13 @@ export class ParticleField {
 
   resize(width: number, height: number): void {
     if (this.disposed || width <= 0 || height <= 0) return;
+    this.isMobileViewport = width < 768;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
     this.composer?.setSize(width, height);
     this.bloomPass?.resolution.set(width, height);
-    if (this.bloomPass) {
-      this.bloomPass.strength = width < 768 ? 0.34 : 0.48;
-    }
+    this.syncBloomStrength();
     const pr = this.renderer.getPixelRatio();
     this.material.uniforms.uPixelRatio.value = pr;
     this.material.uniforms.uPointScale.value = this.computePointScale(width);

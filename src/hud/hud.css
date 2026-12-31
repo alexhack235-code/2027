@@ -628,6 +628,9 @@ dialog.profile-dialog::backdrop {
     gap: 6px;
     font-size: 10px;
     letter-spacing: 0.1em;
+    background: rgba(10, 15, 24, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
 
   .hud-time-pill {
@@ -675,6 +678,9 @@ dialog.profile-dialog::backdrop {
     gap: 4px;
     overflow-x: auto;
     scrollbar-width: none;
+    background: rgba(10, 15, 24, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
 
   .hud-dock::-webkit-scrollbar {

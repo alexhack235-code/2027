@@ -89,7 +89,7 @@ export class ForceFieldSolver {
     const velocities = field.velocities;
     const targets = field.targets;
     const energies = field.energies;
-    const count = field.count;
+    const count = field.getActiveDrawCount();
 
     const p1 = force.primaryPoint;
     const p2 = force.secondaryPoint;

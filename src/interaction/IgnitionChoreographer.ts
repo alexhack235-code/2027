@@ -54,7 +54,7 @@ export class IgnitionChoreographer {
     const velocities = field.velocities;
     const targets = field.targets;
     const energies = field.energies;
-    const count = field.count;
+    const count = field.getActiveDrawCount();
 
     // Phase 1: Gravitational Singularity Implosion (0.0s - 1.2s)
     if (this.elapsedSec < 1.2) {

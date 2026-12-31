@@ -136,37 +136,43 @@ export class HandTracker {
       return null;
     }
 
-    if (this.video.readyState < 2) {
+    if (this.video.readyState < 2 || this.video.videoWidth === 0 || this.video.videoHeight === 0) {
       return null;
     }
 
     if (this.video.currentTime !== this.lastVideoTime) {
       this.lastVideoTime = this.video.currentTime;
-      const result = this.handLandmarker.detectForVideo(this.video, nowMs);
-      const rawHands = result.landmarks;
-      const timestampSec = nowMs / 1000;
+      try {
+        const result = this.handLandmarker.detectForVideo(this.video, nowMs);
+        const rawHands = result.landmarks;
+        const timestampSec = nowMs / 1000;
 
-      const activeHands: Point3D[][] = [];
-      const count = Math.min(MAX_HANDS, rawHands.length);
+        const activeHands: Point3D[][] = [];
+        const count = Math.min(MAX_HANDS, rawHands.length);
 
-      for (let h = 0; h < count; h++) {
-        const raw = rawHands[h];
-        const smoothed = this.smoothedHands[h];
-        const handFilters = this.filters[h];
-        for (let i = 0; i < LANDMARK_COUNT; i++) {
-          handFilters[i].filter(raw[i], timestampSec, smoothed[i]);
+        for (let h = 0; h < count; h++) {
+          const raw = rawHands[h];
+          const smoothed = this.smoothedHands[h];
+          const handFilters = this.filters[h];
+          for (let i = 0; i < LANDMARK_COUNT; i++) {
+            handFilters[i].filter(raw[i], timestampSec, smoothed[i]);
+          }
+          activeHands.push(smoothed);
         }
-        activeHands.push(smoothed);
-      }
 
-      // Reset filters for hands no longer in frame
-      for (let h = count; h < MAX_HANDS; h++) {
-        for (let i = 0; i < LANDMARK_COUNT; i++) {
-          this.filters[h][i].reset();
+        // Reset filters for hands no longer in frame
+        for (let h = count; h < MAX_HANDS; h++) {
+          for (let i = 0; i < LANDMARK_COUNT; i++) {
+            this.filters[h][i].reset();
+          }
         }
-      }
 
-      this.latestLandmarks = activeHands;
+        this.latestLandmarks = activeHands;
+      } catch {
+        // Recover gracefully if GPU delegate hiccups or stream ends unexpectedly
+        this.latestLandmarks = [];
+        return null;
+      }
     }
 
     if (this.latestLandmarks.length === 0) {

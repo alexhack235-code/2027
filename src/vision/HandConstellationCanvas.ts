@@ -1,6 +1,14 @@
-import { HandLandmarker } from '@mediapipe/tasks-vision';
 import type { GestureKind } from './GestureClassifier.ts';
 import type { Point3D } from './OneEuroFilter.ts';
+
+/** Standard 21-landmark MediaPipe hand bone topology (inlined to avoid bundling MediaPipe on boot). */
+const HAND_BONE_CONNECTIONS: readonly (readonly [number, number])[] = [
+  [0, 1], [1, 2], [2, 3], [3, 4],       // Thumb
+  [0, 5], [5, 6], [6, 7], [7, 8],       // Index
+  [5, 9], [9, 10], [10, 11], [11, 12],  // Middle
+  [9, 13], [13, 14], [14, 15], [15, 16],// Ring
+  [13, 17], [0, 17], [17, 18], [18, 19], [19, 20], // Palm & Pinky
+] as const;
 
 /**
  * Minimalist 160x100px hairline skeleton visualizer rendered when camera is active.
@@ -49,9 +57,9 @@ export class HandConstellationCanvas {
 
     for (const landmarks of hands) {
       ctx.beginPath();
-      for (const conn of HandLandmarker.HAND_CONNECTIONS) {
-        const a = landmarks[conn.start];
-        const b = landmarks[conn.end];
+      for (const [startIdx, endIdx] of HAND_BONE_CONNECTIONS) {
+        const a = landmarks[startIdx];
+        const b = landmarks[endIdx];
         if (!a || !b) continue;
         // Mirror X to match screen space
         ctx.moveTo((1 - a.x) * this.width, a.y * this.height);

@@ -29,14 +29,25 @@ export class TextTargetSampler {
     this.ctx = ctx;
   }
 
-  async warmup(): Promise<void> {
-    if ('fonts' in document) {
-      await Promise.race([
-        document.fonts.ready,
-        new Promise<void>((resolve) => setTimeout(resolve, 1200)),
-      ]);
-    }
+  /**
+   * Builds initial glyph clouds synchronously for zero-block first paint, then
+   * refreshes the glyph cache asynchronously if webfonts finish loading after boot.
+   */
+  warmupSync(onFontsReady?: () => void): void {
+    this.buildAllCachedGlyphs();
 
+    if ('fonts' in document && document.fonts.status !== 'loaded') {
+      void document.fonts.ready.then(() => {
+        this.glyphCache.clear();
+        this.monumentCache = null;
+        this.finalSecondCache.clear();
+        this.buildAllCachedGlyphs();
+        onFontsReady?.();
+      });
+    }
+  }
+
+  private buildAllCachedGlyphs(): void {
     const chars = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':'];
     for (const ch of chars) {
       this.getOrBuildGlyph(ch, ch === ':' ? COLON_SLOT_CAPACITY : DIGIT_SLOT_CAPACITY);
