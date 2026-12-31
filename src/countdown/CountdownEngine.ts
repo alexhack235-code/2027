@@ -26,6 +26,7 @@ export const TARGET_TIME_MIDNIGHT = '00:00:00';
 export const CURATED_TIMEZONES: readonly TimeZoneOption[] = [
   { id: 'LOCAL', label: 'Local Time' },
   { id: 'UTC', label: 'UTC' },
+  { id: 'Africa/Lagos', label: 'West Africa (WAT)' },
   { id: 'America/New_York', label: 'New York (EST)' },
   { id: 'America/Los_Angeles', label: 'Los Angeles (PST)' },
   { id: 'Europe/London', label: 'London (GMT)' },
